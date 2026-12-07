@@ -138,8 +138,9 @@ export interface paths {
     /**
      * Classement des meilleures parties normales
      * @description Une entrée par joueur : sa meilleure partie `NORMAL` terminée `WON` ou `LOST`.
-     *     Les abandons et le mode entraînement sont exclus. Tri : score décroissant,
-     *     puis fin de partie la plus ancienne.
+     *     Les abandons et les modes `TRAINING` et `ASSISTED` sont exclus. Tri : score décroissant,
+     *     puis `durationMs` croissant (à score égal, le plus rapide passe devant), puis fin de
+     *     partie la plus ancienne. La meilleure partie d'un joueur se choisit dans le même ordre.
      */
     get: operations['getLeaderboard'];
     put?: never;
@@ -157,7 +158,12 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /**
+     * Historique des parties du joueur
+     * @description Parties du joueur connecté, tous modes et tous statuts, de la plus récente à la plus
+     *     ancienne (`startedAt` décroissant). Les parties `ASSISTED` y figurent avec `ranked` à faux.
+     */
+    get: operations['listSessions'];
     put?: never;
     /**
      * Créer une partie
@@ -223,14 +229,15 @@ export interface paths {
      * Tirer sur une réponse
      * @description `answerId` doit appartenir à la question active et ne pas être déjà éliminée.
      *     Si l'horloge serveur a dépassé `deadlineAt`, le tir est traité comme un timeout
-     *     (`outcome` = `TIMEOUT`) et la question est ratée.
+     *     (`outcome` = `TIMEOUT`) et la question est ratée. En mode `ASSISTED`, l'échéance est
+     *     ignorée : le tir est arbitré normalement.
      *
      *     Issues :
      *
      *     - `ELIMINATED_WRONG` : la cible tombe, la question continue. Un bonus peut tomber.
      *       Si c'était la dernière mauvaise réponse, la question est réussie et close.
-     *     - `HIT_CORRECT` : −25 PV (0 en entraînement), question ratée, combo remis à 0.
-     *     - `TIMEOUT` : −20 PV (0 en entraînement), question ratée, combo remis à 0.
+     *     - `HIT_CORRECT` : −25 PV (0 en entraînement et en assisté), question ratée, combo remis à 0.
+     *     - `TIMEOUT` : −20 PV (0 en entraînement), question ratée, combo remis à 0. Jamais en assisté.
      *
      *     Question close et partie encore en cours : `nextQuestion` est la suivante,
      *     avec un `startedAt` 6 s plus tard. Dernière question close avec des PV :
@@ -256,6 +263,7 @@ export interface paths {
      * Clore la question dont le chrono est échu
      * @description Refusé tant que `serverNow` < `deadlineAt`. Même effet qu'un tir arrivé après
      *     l'échéance : −20 PV (0 en entraînement), question `FAILED`, combo à 0.
+     *     Toujours refusé en mode `ASSISTED`, qui n'a pas de chrono.
      */
     post: operations['timeoutQuestion'];
     delete?: never;
@@ -322,6 +330,48 @@ export interface paths {
      *     pas au classement.
      */
     post: operations['endSession'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/hub/link': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Associer le joueur du hub au compte connecté
+     * @description Le back appelle `GET /api/v1/me` du hub avec `fsqToken`. Si le hub l'accepte,
+     *     le joueur est associé au compte, ce qui remplace un lien précédent. Le lien vaut
+     *     jusqu'à l'expiration du jeton (2 heures au plus). Le jeton reste côté serveur.
+     */
+    post: operations['linkHubPlayer'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/hub/me': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Joueur du hub associé au compte connecté
+     * @description 404 si aucun joueur n'est associé, ou si le jeton du lien a expiré.
+     */
+    get: operations['getHubPlayer'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -421,7 +471,15 @@ export interface components {
     ApiError: {
       error: {
         /** @enum {string} */
-        code: 'VALIDATION' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'RATE_LIMITED' | 'INTERNAL';
+        code:
+          | 'VALIDATION'
+          | 'UNAUTHENTICATED'
+          | 'FORBIDDEN'
+          | 'NOT_FOUND'
+          | 'CONFLICT'
+          | 'RATE_LIMITED'
+          | 'INTERNAL'
+          | 'HUB_UNAVAILABLE';
         message: string;
         /** @description Présent sur les 400 de validation. Liste `{ path, message }`. */
         details?: {
@@ -434,8 +492,17 @@ export interface components {
     };
     /** @enum {string} */
     Role: 'PLAYER' | 'ADMIN';
-    /** @enum {string} */
-    GameMode: 'NORMAL' | 'TRAINING';
+    /**
+     * @description - `NORMAL` : chrono, PV, classement et envoi du score au hub.
+     *     - `ASSISTED` : pour débuter. Pas de chrono : aucun timeout, bonus de vitesse fixé à × 1.
+     *       Aucune perte de PV. À l'ouverture de chaque question, une mauvaise réponse est déjà
+     *       dans `eliminatedAnswerIds` s'il en reste au moins deux. Seul `REMOVE_WRONG` peut tomber.
+     *       Hors classement, rien n'est envoyé au hub, visible dans l'historique.
+     *     - `TRAINING` : arbitrage normal sans perte de PV, hors classement. Conservé pour le front
+     *       actuel ; le choix proposé au joueur est `NORMAL` ou `ASSISTED`.
+     * @enum {string}
+     */
+    GameMode: 'NORMAL' | 'TRAINING' | 'ASSISTED';
     /** @enum {string} */
     SessionStatus: 'IN_PROGRESS' | 'WON' | 'LOST' | 'ABANDONED';
     /** @enum {string} */
@@ -485,7 +552,8 @@ export interface components {
     };
     /**
      * @description Question de partie (`id` est celui de la `SessionQuestion`, pas du catalogue).
-     *     `startedAt` peut être dans le futur.
+     *     `startedAt` peut être dans le futur. En mode `ASSISTED`, `timeLimitMs` et `deadlineAt`
+     *     restent renseignés mais le serveur ne clôt jamais la question à l'échéance.
      */
     PublicQuestion: {
       id: components['schemas']['Id'];
@@ -597,13 +665,67 @@ export interface components {
       startedAt: string;
       /** Format: date-time */
       endedAt: string | null;
+      durationMs: components['schemas']['DurationMs'];
+      /** @description Envoi du score au hub. `null` tant que la partie est en cours. */
+      hub: components['schemas']['HubScore'] | null;
     };
+    HubPlayer: components['schemas']['Player'];
+    HubLinkRequest: {
+      /** @description Le `fsq_token` lu dans l'URL de lancement, transmis tel quel. */
+      fsqToken: string;
+    };
+    HubLink: {
+      player: components['schemas']['Player'];
+    };
+    /**
+     * @description - `SENT` : le hub a répondu 201 avec `accepted: true`. `result` est renseigné.
+     *     - `NOT_LINKED` : aucun joueur du hub associé au début de la partie (lancée hors du hub,
+     *       ou lien déjà expiré). Rien n'est envoyé.
+     *     - `NOT_RANKED` : entraînement, partie assistée ou abandon. Rien n'est envoyé.
+     *     - `FAILED` : score non enregistré. Le hub a répondu `accepted: false` (`result` est alors
+     *       renseigné), a renvoyé une erreur, n'a pas répondu en 3 s, ou le lien a expiré pendant la partie.
+     * @enum {string}
+     */
+    HubScoreStatus: 'SENT' | 'NOT_LINKED' | 'NOT_RANKED' | 'FAILED';
+    HubScoreResult: components['schemas']['ScoreResponse'];
+    HubScore: {
+      status: components['schemas']['HubScoreStatus'];
+      /**
+       * @description Réponse du hub : toujours présente avec `SENT`, présente avec `FAILED` si le hub a répondu
+       *     `accepted: false`, sinon `null`. `xpGained` vaut 0 avec un jeton de bac à sable, ou si le
+       *     niveau a déjà rapporté de l'XP aujourd'hui.
+       */
+      result: components['schemas']['ScoreResponse'] | null;
+    };
+    /**
+     * @description Durée de la partie en millisecondes, mesurée par le serveur : `endedAt` − `startedAt`,
+     *     pauses comprises. `null` tant que la partie est en cours.
+     */
+    DurationMs: number | null;
     LeaderboardEntry: {
       rank: number;
       pseudo: string;
       score: number;
+      /** @description Durée de la partie classée, mesurée par le serveur. Départage les égalités de score. */
+      durationMs: number;
       /** Format: date-time */
       endedAt: string;
+    };
+    SessionHistoryItem: {
+      id: components['schemas']['Id'];
+      mode: components['schemas']['GameMode'];
+      status: components['schemas']['SessionStatus'];
+      score: number;
+      /**
+       * @description Vrai pour une partie `NORMAL` terminée `WON` ou `LOST`, la seule qui peut compter au
+       *     classement. Le classement ne garde que la meilleure de chaque joueur.
+       */
+      ranked: boolean;
+      /** Format: date-time */
+      startedAt: string;
+      /** Format: date-time */
+      endedAt: string | null;
+      durationMs: components['schemas']['DurationMs'];
     };
     QuestionStat: {
       questionId: components['schemas']['Id'];
@@ -628,6 +750,9 @@ export interface components {
     };
     LeaderboardPage: components['schemas']['PageMeta'] & {
       items: components['schemas']['LeaderboardEntry'][];
+    };
+    SessionHistoryPage: components['schemas']['PageMeta'] & {
+      items: components['schemas']['SessionHistoryItem'][];
     };
     QuestionStatPage: components['schemas']['PageMeta'] & {
       items: components['schemas']['QuestionStat'][];
@@ -677,6 +802,17 @@ export interface components {
     };
     AdminQuestionPage: components['schemas']['PageMeta'] & {
       items: components['schemas']['AdminQuestion'][];
+    };
+    ScoreResponse: {
+      accepted: boolean;
+      xpGained: number;
+    };
+    Player: {
+      /** @description Identifiant stable du joueur */
+      playerId: string;
+      pseudo: string;
+      /** @description Niveau du joueur sur la plateforme */
+      level: number;
     };
   };
   responses: {
@@ -861,6 +997,26 @@ export interface components {
          *       "error": {
          *         "code": "INTERNAL",
          *         "message": "Erreur interne"
+         *       }
+         *     }
+         */
+        'application/json': components['schemas']['ApiError'];
+      };
+    };
+    /**
+     * @description Le hub Full-Stack Quest ne répond pas en 3 s, répond 429 (débit) ou 410 (fin de la v1),
+     *     ou sa réponse ne suit pas `integration-v1.yaml`.
+     */
+    HubUnavailable: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        /**
+         * @example {
+         *       "error": {
+         *         "code": "HUB_UNAVAILABLE",
+         *         "message": "Hub Full-Stack Quest injoignable"
          *       }
          *     }
          */
@@ -1102,6 +1258,35 @@ export interface operations {
       500: components['responses']['Internal'];
     };
   };
+  listSessions: {
+    parameters: {
+      query?: {
+        /** @description Taille de la page, de 1 à 100. Défaut 20. */
+        limit?: components['parameters']['PageLimit'];
+        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        offset?: components['parameters']['PageOffset'];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Page d'historique. */
+      200: {
+        headers: {
+          'Cache-Control': components['headers']['CacheControlNoStore'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SessionHistoryPage'];
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      422: components['responses']['Validation'];
+      500: components['responses']['Internal'];
+    };
+  };
   createSession: {
     parameters: {
       query?: never;
@@ -1311,7 +1496,7 @@ export interface operations {
       401: components['responses']['Unauthenticated'];
       403: components['responses']['ForeignSession'];
       404: components['responses']['SessionNotFound'];
-      /** @description Chrono pas encore échu, partie en pause, ou partie déjà terminée. */
+      /** @description Chrono pas encore échu, partie assistée, partie en pause, ou partie déjà terminée. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -1433,6 +1618,84 @@ export interface operations {
            *       "error": {
            *         "code": "CONFLICT",
            *         "message": "La partie est terminée"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      500: components['responses']['Internal'];
+    };
+  };
+  linkHubPlayer: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['HubLinkRequest'];
+      };
+    };
+    responses: {
+      /** @description Joueur du hub associé. */
+      200: {
+        headers: {
+          'Cache-Control': components['headers']['CacheControlNoStore'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HubLink'];
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      413: components['responses']['PayloadTooLarge'];
+      /** @description Corps invalide, ou jeton refusé par le hub (invalide, expiré ou émis pour un autre jeu). */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiError'];
+        };
+      };
+      500: components['responses']['Internal'];
+      502: components['responses']['HubUnavailable'];
+    };
+  };
+  getHubPlayer: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Joueur du hub associé. */
+      200: {
+        headers: {
+          'Cache-Control': components['headers']['CacheControlNoStore'];
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HubLink'];
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      /** @description Aucun joueur du hub associé, ou lien expiré. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "Aucun joueur du hub associé"
            *       }
            *     }
            */

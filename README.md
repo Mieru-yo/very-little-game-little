@@ -118,7 +118,7 @@ npm install
 npm run dev:mock              # client seul sur http://localhost:43123, API simulée par Mock Service Worker
 ```
 
-- **Contrats** (`contracts/`) : `openapi.yaml` est le contrat de l’équipe (notre API, v0.3) ;
+- **Contrats** (`contracts/`) : `openapi.yaml` est le contrat de l’équipe (notre API, v0.4) ;
   `integration-v1.yaml` est le contrat du hub Full-Stack Quest (intervenant). Le front ne déclare aucun contrat à lui.
 - **Types générés** : `npm run generate:api` produit `client/src/api/schema.d.ts` (depuis `openapi.yaml`) et
   `client/src/api/hub-schema.d.ts` (depuis `integration-v1.yaml`) ; ne pas les modifier à la main. Tout le front
@@ -126,18 +126,22 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 - **v0.2 et serveur actuel** : le contrat pagine les listes et répond 422 aux erreurs de validation ; les maquettes
   suivent le contrat. En attendant que le serveur l’implémente, `client/src/api/endpoints.ts` accepte aussi l’ancien
   format (tableaux simples, 400) : une seule fonction, `asPage`, à retirer ensuite.
-- **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan sont dans le contrat v0.3 et
-  implémentés par le back. `client/src/api/hub-relay.ts` déclare encore ces formes à la main, en attendant que le
-  front les remplace par les types générés.
+- **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan viennent du contrat (v0.3), comme
+  tous les autres types du front.
+- **Flag `VITE_FLAG_DURATION_ASSISTED`** (contrat v0.4) : durée au bilan et au classement, mode assisté à la place de
+  l’entraînement, écran « Mes parties » (`GET /sessions`). Allumé d’office en maquette, éteint sinon : `main` garde
+  l’écran actuel tant que le back qui l’implémente n’est pas déployé. Pour l’essayer contre le vrai back :
+  `VITE_FLAG_DURATION_ASSISTED=true` dans `.env`. En maquette, `VITE_FLAG_DURATION_ASSISTED=false` montre l’écran
+  de `main`.
 - **Handlers** (`client/src/mocks/`) : un faux serveur en mémoire rejoue l’arbitrage réel (tirage, chrono, tirs,
-  bonus, pause, classement, back-office) avec les 71 questions du seed. Chaque réponse est typée par le contrat.
+  bonus, pause, mode assisté, durée, historique, classement, back-office) avec les 71 questions du seed. Chaque réponse est typée par le contrat.
 - **Hub Full-Stack Quest** : le front lit `fsq_token` dans l’URL de lancement, le retire aussitôt de l’URL et ne le
   transmet qu’à notre back (`POST /hub/link`). Seul le back appelle le hub (`/api/v1/me`, `/api/v1/scores`) ; la clé
   `X-Game-Key` ne quitte jamais le serveur. En maquette, le panneau propose « Lancer depuis le hub » (jeton valide,
   bac à sable ou expiré) et les appels que notre back ferait au hub sont tracés dans la console.
 - **Comptes de démo** : `joueur@demo.local` et `admin@demo.local`, mot de passe `motdepasse`.
 - **Un cas d’erreur par écran**, à choisir dans le panneau « Maquettes MSW » (en bas à gauche) : connexion 401,
-  lancement de partie 409, tirs 500, bilan 404, classement 500, back-office 422, jeton du hub refusé (422),
+  lancement de partie 409, tirs 500, bilan 404, classement 500, historique 500, back-office 422, jeton du hub refusé (422),
   hub indisponible (502) et réseau coupé.
 - Le code des maquettes n’entre jamais dans le build de production.
 

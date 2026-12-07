@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { SessionState } from '../api/types';
-import type { HubScore, SessionSummaryWithHub } from '../api/hub-relay';
+import type { HubScore, SessionState, SessionSummary } from '../api/types';
 import { gameApi } from '../api/endpoints';
+import { flags } from '../flags';
+import { formatDuration } from './format';
 
 interface Props {
   session: SessionState;
@@ -18,7 +19,7 @@ const TITLES: Record<SessionState['status'], string> = {
 };
 
 export function EndScreen({ session, onReplay, onLeaderboard, onMenu }: Props) {
-  const [summary, setSummary] = useState<SessionSummaryWithHub | null>(null);
+  const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,6 +50,12 @@ export function EndScreen({ session, onReplay, onLeaderboard, onMenu }: Props) {
           <dt>PV restants</dt>
           <dd>{final.hp}</dd>
         </div>
+        {flags.durationAssisted && (
+          <div>
+            <dt>Durée</dt>
+            <dd>{summary ? formatDuration(summary.durationMs) : error ? '—' : '…'}</dd>
+          </div>
+        )}
       </dl>
       {summary?.hub && <HubResult hub={summary.hub} />}
       {error && (
@@ -59,9 +66,11 @@ export function EndScreen({ session, onReplay, onLeaderboard, onMenu }: Props) {
       <p className="muted">
         {final.mode === 'TRAINING'
           ? 'Partie d’entraînement : hors classement.'
-          : ranked
-            ? 'Ton score est enregistré au classement.'
-            : 'Une partie abandonnée ne compte pas au classement.'}
+          : final.mode === 'ASSISTED'
+            ? 'Partie assistée : hors classement.'
+            : ranked
+              ? 'Ton score est enregistré au classement.'
+              : 'Une partie abandonnée ne compte pas au classement.'}
       </p>
       <div className="menu-actions">
         <button type="button" className="btn btn--primary" onClick={onReplay}>

@@ -14,18 +14,20 @@ import type {
   CreateSessionRequest,
   CreateSessionResponse,
   EndSessionResponse,
+  HubLink,
+  HubLinkRequest,
   LeaderboardPage,
   LoginRequest,
   QuestionStat,
   QuestionStatPage,
   RegisterRequest,
   SessionDetail,
+  SessionHistoryPage,
   SessionSummary,
   ShotRequest,
   ShotResponse,
   ThemePage,
 } from '../api/types';
-import type { HubLink, HubLinkRequest, SessionSummaryWithHub } from '../api/hub-relay';
 import { admin, auth, game, hub, leaderboard, listThemes, MockApiError, pageQuery, paginate } from './db';
 import { activeScenario, type ScenarioId } from './scenarios';
 
@@ -115,7 +117,10 @@ export const handlers = [
     url('/hub/link'),
     route(
       'hub-link-invalid',
-      () => errorResponse(422, 'VALIDATION', 'Le jeton du hub est invalide ou a expiré'),
+      () =>
+        errorResponse(422, 'VALIDATION', 'Le jeton du hub est invalide ou a expiré', [
+          { path: 'fsqToken', message: 'Jeton refusé par le hub' },
+        ]),
       async ({ request }) => {
         const { fsqToken } = await body<HubLinkRequest>(request);
         return json<HubLink>(hub.link(userId(request), fsqToken));
@@ -131,6 +136,15 @@ export const handlers = [
   http.get(
     url('/themes'),
     route(null, noScenario, ({ request }) => json<ThemePage>(paginate(listThemes(), pageQuery(new URL(request.url))))),
+  ),
+  http.get(
+    url('/sessions'),
+    route(
+      'history-500',
+      () => errorResponse(500, 'INTERNAL', 'Erreur interne'),
+      ({ request }) =>
+        json<SessionHistoryPage>(paginate(game.history(userId(request)), pageQuery(new URL(request.url)))),
+    ),
   ),
   http.post(
     url('/sessions'),
@@ -183,7 +197,7 @@ export const handlers = [
     route(
       'end-summary-404',
       () => errorResponse(404, 'NOT_FOUND', 'Partie introuvable'),
-      ({ request, params }) => json<SessionSummaryWithHub>(game.summary(userId(request), id(params))),
+      ({ request, params }) => json<SessionSummary>(game.summary(userId(request), id(params))),
     ),
   ),
 

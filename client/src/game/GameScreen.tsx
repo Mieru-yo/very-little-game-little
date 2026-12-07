@@ -125,6 +125,7 @@ export function GameScreen({ initial, themes, onEnded }: Props) {
         onShoot={handleShoot}
         onLockChange={handleLockChange}
         aimShot={aimShot}
+        timed={game.timed}
       />
       <Hud
         game={game}

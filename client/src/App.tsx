@@ -4,6 +4,7 @@ import { gameApi } from './api/endpoints';
 import { useAuth } from './auth/AuthContext';
 import { AuthScreen } from './screens/AuthScreen';
 import { EndScreen } from './screens/EndScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { MenuScreen } from './screens/MenuScreen';
 
@@ -16,6 +17,7 @@ type Screen =
   | { name: 'game'; session: CreateSessionResponse }
   | { name: 'end'; session: SessionState }
   | { name: 'leaderboard' }
+  | { name: 'history' }
   | { name: 'admin' };
 
 export function App() {
@@ -74,6 +76,8 @@ export function App() {
       );
     case 'leaderboard':
       return <LeaderboardScreen onBack={menu} />;
+    case 'history':
+      return <HistoryScreen onBack={menu} />;
     case 'admin':
       return (
         <Suspense fallback={fallback}>
@@ -88,6 +92,7 @@ export function App() {
           error={error}
           onStart={(mode) => void start(mode)}
           onLeaderboard={() => setScreen({ name: 'leaderboard' })}
+          onHistory={() => setScreen({ name: 'history' })}
           onAdmin={() => setScreen({ name: 'admin' })}
         />
       );
