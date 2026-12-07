@@ -39,7 +39,7 @@ Il sert à l'équipe et aux assistants.
 ## Démarrage
 
 ```bash
-cp .env.example .env          # puis adapter JWT_ACCESS_SECRET et ADMIN_PASSWORD (12 caractères min.)
+cp .env.example .env          # puis adapter JWT_ACCESS_SECRET, ADMIN_PASSWORD (12 caractères min.) et FSQ_GAME_KEY
 npm install                   # installe les 3 workspaces et génère le client Prisma
 npm run db:up                 # PostgreSQL 16 sur localhost:54329
 npm run db:migrate            # applique les migrations
@@ -48,6 +48,38 @@ npm run dev                   # API sur :43124 + client sur http://localhost:431
 ```
 
 Connecte-toi avec le compte admin du `.env` pour accéder au back-office, ou crée un compte joueur.
+
+Après chaque `git pull`, relance `npm run db:migrate` : une migration manquante fait répondre 500 à l’API.
+
+### Brancher le hub Full-Stack Quest
+
+Le back relaie le hub (`contracts/integration-v1.yaml`) : il vérifie le `fsq_token` et envoie le score en fin de
+partie. Trois variables dans `.env`, lues par le serveur seulement :
+
+| Variable | Valeur |
+|---|---|
+| `FSQ_HUB_URL` | adresse du hub, celui de la classe par défaut |
+| `FSQ_GAME_KEY` | clé `X-Game-Key` remise par l’intervenant. Jamais dans `client/` ni dans un commit |
+| `FSQ_SCORE_MAX` | `scoreMax` déclaré au hub (30 000) : un score plus haut est plafonné |
+
+Sans `FSQ_GAME_KEY`, le jeu fonctionne, mais aucun score ne part au hub (statut `FAILED` dans le bilan).
+
+Pour jouer depuis le hub, ouvre `http://localhost:43123/?fsq_token=<jeton>` avec un jeton de bac à sable
+(console du hub, fiche du jeu, valable 2 heures), connecte-toi et joue une partie normale. L’écran de fin indique
+l’envoi du score ; un jeton de bac à sable rapporte 0 XP. Vérification en ligne de commande, API démarrée :
+
+```bash
+TOKEN='eyJ…'   # jeton de bac à sable
+curl -s localhost:43124/fsq-manifest.json | jq .contractVersion                  # "1.0"
+ACCESS=$(curl -s -H 'Content-Type: application/json' \
+  -d '{"pseudo":"integ_'$RANDOM'","email":"integ'$RANDOM'@test.local","password":"motdepasse-solide"}' \
+  localhost:43124/auth/register | jq -r .accessToken)
+curl -s -H "Authorization: Bearer $ACCESS" -H 'Content-Type: application/json' \
+  -d "{\"fsqToken\":\"$TOKEN\"}" localhost:43124/hub/link                       # "pseudo": "sandbox"
+npm run build:client && grep -rE "fsq_[A-Za-z0-9_-]{30,}" client/src client/dist # aucune sortie
+```
+
+Si `/hub/link` répond 502 `HUB_UNAVAILABLE`, le hub est injoignable : vérifie `FSQ_HUB_URL`, puis redémarre l’API.
 
 ### Contrôles
 
@@ -86,7 +118,7 @@ npm install
 npm run dev:mock              # client seul sur http://localhost:43123, API simulée par Mock Service Worker
 ```
 
-- **Contrats** (`contracts/`) : `openapi.yaml` est le contrat de l’équipe (notre API, v0.2) ;
+- **Contrats** (`contracts/`) : `openapi.yaml` est le contrat de l’équipe (notre API, v0.3) ;
   `integration-v1.yaml` est le contrat du hub Full-Stack Quest (intervenant). Le front ne déclare aucun contrat à lui.
 - **Types générés** : `npm run generate:api` produit `client/src/api/schema.d.ts` (depuis `openapi.yaml`) et
   `client/src/api/hub-schema.d.ts` (depuis `integration-v1.yaml`) ; ne pas les modifier à la main. Tout le front
@@ -94,8 +126,9 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 - **v0.2 et serveur actuel** : le contrat pagine les listes et répond 422 aux erreurs de validation ; les maquettes
   suivent le contrat. En attendant que le serveur l’implémente, `client/src/api/endpoints.ts` accepte aussi l’ancien
   format (tableaux simples, 400) : une seule fonction, `asPage`, à retirer ensuite.
-- **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan ne sont pas encore dans le contrat
-  de l’équipe ; ils sont proposés dans `client/src/api/hub-relay.ts`, à faire valider par le back.
+- **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan sont dans le contrat v0.3 et
+  implémentés par le back. `client/src/api/hub-relay.ts` déclare encore ces formes à la main, en attendant que le
+  front les remplace par les types générés.
 - **Handlers** (`client/src/mocks/`) : un faux serveur en mémoire rejoue l’arbitrage réel (tirage, chrono, tirs,
   bonus, pause, classement, back-office) avec les 71 questions du seed. Chaque réponse est typée par le contrat.
 - **Hub Full-Stack Quest** : le front lit `fsq_token` dans l’URL de lancement, le retire aussitôt de l’URL et ne le
@@ -110,7 +143,8 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 
 ## Tests et CI
 
-- **API** (`server/test`, Vitest + Supertest) : authentification, arbitrage des tirs, bonus, pause, back-office.
+- **API** (`server/test`, Vitest + Supertest) : authentification, arbitrage des tirs, bonus, pause, back-office,
+  relais du hub (contre un faux hub : aucun appel réseau).
 - **Bout en bout** (`e2e/`, Playwright) : inscription et reprise de session, tirs rapides, pénalités, pause,
   entraînement, abandon, back-office. Première fois : `npx playwright install chromium` dans `e2e/`.
 - **CI** (`.github/workflows/ci.yml`) : à chaque pull request et sur `main`, formatage, types, tests API,
