@@ -35,6 +35,7 @@ import {
 import { prisma } from '../db.js';
 import { conflict, forbidden, notFound, badRequest, HttpError } from '../lib/errors.js';
 import { clock, rng, shuffle } from '../lib/clock.js';
+import { hubScoreOf, reportScore } from './hub.js';
 
 type Tx = Prisma.TransactionClient;
 type LockedSession = GameSession & { total: number };
@@ -309,13 +310,20 @@ export async function getSummary(userId: string, sessionId: string): Promise<Ses
     bestCombo,
     startedAt: session.startedAt.toISOString(),
     endedAt: session.endedAt?.toISOString() ?? null,
+    hub: hubScoreOf(rest),
   };
 }
 
 // --- Tirs ---------------------------------------------------------------
 
+/** Le tir qui termine la partie attend l'envoi au hub : le bilan demandé ensuite a déjà le résultat. */
+async function afterShot(res: ShotResponse): Promise<ShotResponse> {
+  if (res.session.status === 'WON' || res.session.status === 'LOST') await reportScore(res.session.id);
+  return res;
+}
+
 export async function shoot(userId: string, sessionId: string, answerId: string): Promise<ShotResponse> {
-  return prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx): Promise<ShotResponse> => {
     const now = clock.now();
     let session = await lockSession(tx, sessionId, userId);
     assertInProgress(session);
@@ -401,6 +409,7 @@ export async function shoot(userId: string, sessionId: string, answerId: string)
       serverNow: now.toISOString(),
     };
   });
+  return afterShot(res);
 }
 
 /** Le serveur décide seul du drop, parmi les bonus qui ont un effet dans la situation. */
@@ -415,7 +424,7 @@ function rollBonus(session: GameSession, hp: number, remainingWrong: number): Bo
 }
 
 export async function timeout(userId: string, sessionId: string): Promise<ShotResponse> {
-  return prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx) => {
     const now = clock.now();
     let session = await lockSession(tx, sessionId, userId);
     assertInProgress(session);
@@ -425,6 +434,7 @@ export async function timeout(userId: string, sessionId: string): Promise<ShotRe
     if (now < sq.deadlineAt) throw conflict('Le chrono n’est pas écoulé');
     return resolveTimeout(tx, session, sq, now);
   });
+  return afterShot(res);
 }
 
 async function resolveTimeout(tx: Tx, session: LockedSession, sq: ActiveQuestion, now: Date): Promise<ShotResponse> {

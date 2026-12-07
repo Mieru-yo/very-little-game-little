@@ -15,6 +15,15 @@ const schema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((v) => (v === undefined ? undefined : v === 'true')),
+  /** Hub Full-Stack Quest (contracts/integration-v1.yaml). */
+  FSQ_HUB_URL: z.url().default('http://localhost:3000'),
+  /** Clé X-Game-Key. Sans elle, aucun score ne part au hub (statut FAILED). Ne quitte jamais le serveur. */
+  FSQ_GAME_KEY: z
+    .string()
+    .optional()
+    .transform((v) => v || undefined),
+  /** scoreMax déclaré au hub : un score plus haut est plafonné avant l'envoi. */
+  FSQ_SCORE_MAX: z.coerce.number().int().positive().default(30_000),
 });
 
 export type Env = z.infer<typeof schema> & { COOKIE_SECURE: boolean };
