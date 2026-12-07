@@ -496,6 +496,8 @@ async function closeQuestion(
       currentIndex: nextIndex,
       status,
       endedAt: status === 'IN_PROGRESS' ? null : p.now,
+      // Provisoire : reportScore le remplace. Si l'envoi n'aboutit pas (panne, redémarrage), le bilan dit FAILED.
+      hubStatus: status === 'IN_PROGRESS' ? undefined : 'FAILED',
     },
   });
 

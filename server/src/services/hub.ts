@@ -18,7 +18,14 @@ const HUB_TIMEOUT_MS = 3000;
 /** Une partie complète compte comme un niveau du hub. */
 const HUB_LEVEL = 1;
 
-const playerSchema = z.object({ playerId: z.string().min(1), pseudo: z.string(), level: z.number().int().min(1) });
+const playerSchema = z.object({
+  playerId: z
+    .string()
+    .regex(/^p_[0-9]+$/)
+    .max(64),
+  pseudo: z.string(),
+  level: z.number().int().min(1),
+});
 const scoreResponseSchema = z.object({ accepted: z.boolean(), xpGained: z.number().int().min(0) });
 
 const hubUnavailable = () => new HttpError(502, 'HUB_UNAVAILABLE', 'Hub Full-Stack Quest injoignable');
@@ -88,7 +95,10 @@ async function sendScore(session: GameSession): Promise<HubScore> {
     return { status: 'NOT_RANKED', result: null };
   }
   const link = await prisma.hubLink.findUnique({ where: { userId: session.userId } });
-  if (!link || link.expiresAt <= session.startedAt) return { status: 'NOT_LINKED', result: null };
+  // Seul le lien en place au début de la partie compte : un lien posé ensuite peut viser un autre joueur.
+  if (!link || link.linkedAt > session.startedAt || link.expiresAt <= session.startedAt) {
+    return { status: 'NOT_LINKED', result: null };
+  }
   // Lien expiré pendant la partie : le hub répondrait 401.
   if (link.expiresAt <= clock.now()) return { status: 'FAILED', result: null };
   if (!env.FSQ_GAME_KEY) {
@@ -141,6 +151,7 @@ export async function reportScore(sessionId: string): Promise<void> {
 /** Champ `hub` du bilan. */
 export function hubScoreOf(session: GameSession): HubScore | null {
   if (session.status === 'IN_PROGRESS') return null;
+  // Abandon, ou partie terminée avant l'ajout du relais.
   if (session.hubStatus === null) {
     const ranked = session.mode === 'NORMAL' && session.status !== 'ABANDONED';
     return { status: ranked ? 'NOT_LINKED' : 'NOT_RANKED', result: null };

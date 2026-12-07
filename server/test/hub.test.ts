@@ -1,15 +1,14 @@
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreateSessionResponse, PublicQuestion, SessionSummaryDTO, ShotResponse } from '@fps/shared';
-import { app, bearer, freezeTime, registerPlayer, splitAnswers } from './helpers.js';
+import { app, bearer, freezeTime, prisma, registerPlayer, splitAnswers } from './helpers.js';
 
 const HUB = 'http://hub.test';
 const PLAYER = { playerId: 'p_42', pseudo: 'Neo', level: 7 };
-/** JWT non signé : le back ne lit que `exp`, la vérification revient au hub. */
+const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+/** JWT non signé, construit à l'exécution : le back ne lit que `exp`, la vérification revient au hub. */
 const tokenExpiringIn = (seconds: number) =>
-  `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
-    JSON.stringify({ sub: '42', exp: Math.floor(Date.now() / 1000) + seconds }),
-  ).toString('base64url')}.signature`;
+  `${base64url({ alg: 'none' })}.${base64url({ sub: '42', exp: Math.floor(Date.now() / 1000) + seconds })}.`;
 const FSQ_TOKEN = tokenExpiringIn(3600);
 
 const json = (status: number, body: unknown) =>
@@ -32,10 +31,11 @@ async function link(token: string, fsqToken = FSQ_TOKEN, status = 200) {
 }
 
 /** Perd une partie NORMAL en touchant 4 fois la bonne réponse ; renvoie le dernier tir et le bilan. */
-async function loseGame(token: string) {
+async function loseGame(token: string, afterStart?: (time: ReturnType<typeof freezeTime>) => Promise<void>) {
   const time = freezeTime();
   const created = (await request(app).post('/sessions').set(bearer(token)).send({ mode: 'NORMAL' }).expect(201))
     .body as CreateSessionResponse;
+  await afterStart?.(time);
   let q: PublicQuestion | null = created.question;
   let last!: ShotResponse;
   while (q) {
@@ -84,6 +84,13 @@ describe('POST /hub/link', () => {
     const res = await link(player.accessToken, 'jeton-expire', 422);
     expect(res.body.error).toMatchObject({ code: 'VALIDATION', details: [{ path: 'fsqToken' }] });
     await request(app).get('/hub/me').set(bearer(player.accessToken)).expect(404);
+  });
+
+  it('répond 502 quand le hub renvoie un joueur hors contrat', async () => {
+    fakeHub({ me: () => json(200, { ...PLAYER, playerId: '20' }) });
+    const player = await registerPlayer();
+    const res = await link(player.accessToken, FSQ_TOKEN, 502);
+    expect(res.body.error.code).toBe('HUB_UNAVAILABLE');
   });
 
   it('répond 502 quand le hub est injoignable', async () => {
@@ -178,6 +185,28 @@ describe('envoi du score en fin de partie', () => {
     const { summary } = await loseGame(player.accessToken);
     expect(summary.hub).toEqual({ status: 'FAILED', result: null });
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/scores'))).toBe(false);
+  });
+
+  it("n'envoie pas le score au joueur lié après le début de la partie", async () => {
+    const fetch = fakeHub();
+    const player = await registerPlayer();
+    const { summary } = await loseGame(player.accessToken, async (time) => {
+      time.advance(1000);
+      await link(player.accessToken);
+    });
+    expect(summary.hub).toEqual({ status: 'NOT_LINKED', result: null });
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/scores'))).toBe(false);
+  });
+
+  it("affiche FAILED quand l'envoi n'aboutit pas, même lié", async () => {
+    fakeHub();
+    const player = await registerPlayer();
+    await link(player.accessToken);
+    vi.spyOn(prisma.hubLink, 'findUnique').mockRejectedValue(new Error('base indisponible'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { last, summary } = await loseGame(player.accessToken);
+    expect(last.session.status).toBe('LOST');
+    expect(summary.hub).toEqual({ status: 'FAILED', result: null });
   });
 
   it('ne classe ni une partie en cours ni un abandon', async () => {
