@@ -6,9 +6,11 @@ import { app, bearer, freezeTime, registerPlayer, splitAnswers } from './helpers
 const HUB = 'http://hub.test';
 const PLAYER = { playerId: 'p_42', pseudo: 'Neo', level: 7 };
 /** JWT non signé : le back ne lit que `exp`, la vérification revient au hub. */
-const FSQ_TOKEN = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
-  JSON.stringify({ sub: '42', exp: Math.floor(Date.now() / 1000) + 3600 }),
-).toString('base64url')}.signature`;
+const tokenExpiringIn = (seconds: number) =>
+  `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+    JSON.stringify({ sub: '42', exp: Math.floor(Date.now() / 1000) + seconds }),
+  ).toString('base64url')}.signature`;
+const FSQ_TOKEN = tokenExpiringIn(3600);
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -149,6 +151,33 @@ describe('envoi du score en fin de partie', () => {
     const { last, summary } = await loseGame(player.accessToken);
     expect(last.session.status).toBe('LOST');
     expect(summary.hub).toEqual({ status: 'FAILED', result: null });
+  });
+
+  it('garde la réponse du hub quand il répond accepted: false', async () => {
+    fakeHub({ scores: () => json(201, { accepted: false, xpGained: 0 }) });
+    const player = await registerPlayer();
+    await link(player.accessToken);
+    const { summary } = await loseGame(player.accessToken);
+    expect(summary.hub).toEqual({ status: 'FAILED', result: { accepted: false, xpGained: 0 } });
+  });
+
+  it('traite un lien expiré avant la partie comme une partie hors du hub', async () => {
+    const fetch = fakeHub();
+    const player = await registerPlayer();
+    await link(player.accessToken, tokenExpiringIn(-60));
+    const { summary } = await loseGame(player.accessToken);
+    expect(summary.hub).toEqual({ status: 'NOT_LINKED', result: null });
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/scores'))).toBe(false);
+  });
+
+  it("n'appelle pas le hub quand le lien expire pendant la partie", async () => {
+    const fetch = fakeHub();
+    const player = await registerPlayer();
+    // La partie perdue dure plus de 20 s : 3 s d'entrée, puis 6 s entre chaque question.
+    await link(player.accessToken, tokenExpiringIn(10));
+    const { summary } = await loseGame(player.accessToken);
+    expect(summary.hub).toEqual({ status: 'FAILED', result: null });
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/scores'))).toBe(false);
   });
 
   it('ne classe ni une partie en cours ni un abandon', async () => {

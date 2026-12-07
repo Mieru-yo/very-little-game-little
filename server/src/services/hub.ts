@@ -13,7 +13,8 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { manifest } from '../lib/manifest.js';
 
 const TOKEN_TTL_MS = 2 * 3_600_000;
-const HUB_TIMEOUT_MS = 5000;
+/** Au-delà, l'envoi vaut FAILED : le tir qui termine la partie ne doit pas rester bloqué. */
+const HUB_TIMEOUT_MS = 3000;
 /** Une partie complète compte comme un niveau du hub. */
 const HUB_LEVEL = 1;
 
@@ -86,8 +87,10 @@ async function sendScore(session: GameSession): Promise<HubScore> {
   if (session.mode !== 'NORMAL' || (session.status !== 'WON' && session.status !== 'LOST')) {
     return { status: 'NOT_RANKED', result: null };
   }
-  const link = await activeLink(session.userId);
-  if (!link) return { status: 'NOT_LINKED', result: null };
+  const link = await prisma.hubLink.findUnique({ where: { userId: session.userId } });
+  if (!link || link.expiresAt <= session.startedAt) return { status: 'NOT_LINKED', result: null };
+  // Lien expiré pendant la partie : le hub répondrait 401.
+  if (link.expiresAt <= clock.now()) return { status: 'FAILED', result: null };
   if (!env.FSQ_GAME_KEY) {
     console.warn('FSQ_GAME_KEY absente : score non envoyé au hub');
     return { status: 'FAILED', result: null };
@@ -115,7 +118,7 @@ async function sendScore(session: GameSession): Promise<HubScore> {
     }
     const parsed = scoreResponseSchema.safeParse(await res.json().catch(() => null));
     if (!parsed.success) return { status: 'FAILED', result: null };
-    return { status: 'SENT', result: parsed.data };
+    return { status: parsed.data.accepted ? 'SENT' : 'FAILED', result: parsed.data };
   } catch {
     return { status: 'FAILED', result: null };
   }
@@ -143,6 +146,6 @@ export function hubScoreOf(session: GameSession): HubScore | null {
     return { status: ranked ? 'NOT_LINKED' : 'NOT_RANKED', result: null };
   }
   const result =
-    session.hubStatus === 'SENT' ? { accepted: session.hubAccepted ?? true, xpGained: session.hubXpGained ?? 0 } : null;
+    session.hubAccepted === null ? null : { accepted: session.hubAccepted, xpGained: session.hubXpGained ?? 0 };
   return { status: session.hubStatus, result };
 }
