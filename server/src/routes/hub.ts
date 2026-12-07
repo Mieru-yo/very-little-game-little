@@ -1,0 +1,23 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { parse } from '../lib/validate.js';
+import { currentUser, requireAuth } from '../middlewares/auth.js';
+import * as hub from '../services/hub.js';
+
+const linkSchema = z.strictObject({ fsqToken: z.string().min(1).max(4096) });
+
+export const hubRouter = Router();
+
+hubRouter.use(requireAuth, (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+hubRouter.post('/link', async (req, res) => {
+  const { fsqToken } = parse(linkSchema, req.body);
+  res.json(await hub.linkHubPlayer(currentUser(req).sub, fsqToken));
+});
+
+hubRouter.get('/me', async (req, res) => {
+  res.json(await hub.getHubPlayer(currentUser(req).sub));
+});

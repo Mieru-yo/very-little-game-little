@@ -52,6 +52,13 @@ enum BonusType {
   HEAL
 }
 
+enum HubScoreStatus {
+  SENT
+  NOT_LINKED
+  NOT_RANKED
+  FAILED
+}
+
 model User {
   id           String   @id @default(cuid())
   pseudo       String   @unique @db.VarChar(32)
@@ -63,6 +70,22 @@ model User {
 
   sessions      GameSession[]
   refreshTokens RefreshToken[]
+  hubLink       HubLink?
+}
+
+/// Joueur du hub Full-Stack Quest associé au compte par POST /hub/link.
+model HubLink {
+  userId    String   @id
+  playerId  String   @db.VarChar(64)
+  pseudo    String
+  level     Int
+  /// fsq_token reçu au lancement : nécessaire pour POST /api/v1/scores. Jamais renvoyé au client.
+  token     String
+  /// Expiration du fsq_token (2 heures au plus) : au-delà, le lien ne sert plus.
+  expiresAt DateTime
+  linkedAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// Refresh tokens émis (stockés hachés) pour permettre la rotation et le logout.
@@ -132,22 +155,26 @@ model Answer {
 }
 
 model GameSession {
-  id           String        @id @default(cuid())
+  id           String          @id @default(cuid())
   userId       String
-  mode         GameMode      @default(NORMAL)
-  status       SessionStatus @default(IN_PROGRESS)
-  score        Int           @default(0)
-  hp           Int           @default(100)
-  combo        Int           @default(0)
-  multiplier   Float         @default(1)
+  mode         GameMode        @default(NORMAL)
+  status       SessionStatus   @default(IN_PROGRESS)
+  score        Int             @default(0)
+  hp           Int             @default(100)
+  combo        Int             @default(0)
+  multiplier   Float           @default(1)
   /// Position (0-based) de la question en cours dans la série.
-  currentIndex Int           @default(0)
+  currentIndex Int             @default(0)
   /// Début de la pause en cours (null si la partie n'est pas en pause).
   pausedAt     DateTime?
   /// Nombre de pauses déjà prises (limité, voir MAX_PAUSES).
-  pausesUsed   Int           @default(0)
-  startedAt    DateTime      @default(now())
+  pausesUsed   Int             @default(0)
+  startedAt    DateTime        @default(now())
   endedAt      DateTime?
+  /// Envoi du score au hub, posé à la fin d'une partie gagnée ou perdue.
+  hubStatus    HubScoreStatus?
+  hubAccepted  Boolean?
+  hubXpGained  Int?
 
   user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   questions SessionQuestion[]

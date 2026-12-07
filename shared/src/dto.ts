@@ -160,6 +160,33 @@ export interface SessionSummaryDTO {
   bestCombo: number;
   startedAt: string;
   endedAt: string | null;
+  /** Envoi du score au hub ; null tant que la partie est en cours. */
+  hub: HubScore | null;
+}
+
+// --- Hub Full-Stack Quest -----------------------------------------------
+
+/** Joueur tel que le hub le renvoie (`Player` dans contracts/integration-v1.yaml). */
+export interface HubPlayer {
+  playerId: string;
+  pseudo: string;
+  level: number;
+}
+
+export interface HubLinkRequest {
+  fsqToken: string;
+}
+
+export interface HubLinkDTO {
+  player: HubPlayer;
+}
+
+export type HubScoreStatus = 'SENT' | 'NOT_LINKED' | 'NOT_RANKED' | 'FAILED';
+
+export interface HubScore {
+  status: HubScoreStatus;
+  /** Réponse du hub (`ScoreResponse`) si `status` vaut SENT. */
+  result: { accepted: boolean; xpGained: number } | null;
 }
 
 // --- Classement & stats -------------------------------------------------
@@ -217,7 +244,15 @@ export interface AdminQuestionDTO extends Omit<AdminQuestionInput, 'isActive'> {
 
 export interface ApiError {
   error: {
-    code: 'VALIDATION' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'RATE_LIMITED' | 'INTERNAL';
+    code:
+      | 'VALIDATION'
+      | 'UNAUTHENTICATED'
+      | 'FORBIDDEN'
+      | 'NOT_FOUND'
+      | 'CONFLICT'
+      | 'RATE_LIMITED'
+      | 'INTERNAL'
+      | 'HUB_UNAVAILABLE';
     message: string;
     details?: unknown;
   };
