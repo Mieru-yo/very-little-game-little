@@ -5,13 +5,13 @@ import { formatDuration } from './format';
 
 const PAGE_SIZE = 20;
 
-const MODES: Record<GameMode, string> = {
+const MODES: Partial<Record<GameMode, string>> = {
   NORMAL: 'Normal',
   ASSISTED: 'Assisté',
   TRAINING: 'Entraînement',
 };
 
-const STATUSES: Record<SessionState['status'], string> = {
+const STATUSES: Partial<Record<SessionState['status'], string>> = {
   WON: 'Victoire',
   LOST: 'Perdue',
   ABANDONED: 'Abandonnée',
@@ -23,10 +23,23 @@ export function HistoryScreen({ onBack }: { onBack: () => void }) {
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<SessionHistoryPage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Seule la dernière page demandée s'affiche, même si une réponse plus ancienne arrive après.
+    let current = true;
     setError(null);
-    gameApi.history(PAGE_SIZE, offset).then(setPage, (e: Error) => setError(`Historique indisponible : ${e.message}`));
+    setLoading(true);
+    gameApi
+      .history(PAGE_SIZE, offset)
+      .then(
+        (p) => current && setPage(p),
+        (e: Error) => current && setError(`Historique indisponible : ${e.message}`),
+      )
+      .finally(() => current && setLoading(false));
+    return () => {
+      current = false;
+    };
   }, [offset]);
 
   const last = page ? Math.min(page.offset + page.items.length, page.total) : 0;
@@ -40,14 +53,14 @@ export function HistoryScreen({ onBack }: { onBack: () => void }) {
         </button>
       </header>
       <p className="muted">
-        De la plus récente à la plus ancienne. Seules les parties normales terminées sont classées.
+        De la plus récente à la plus ancienne. Seules les parties normales gagnées ou perdues sont classées.
       </p>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {!page && !error && <p>Chargement…</p>}
+      {loading && !error && <p aria-live="polite">Chargement…</p>}
       {page && page.total === 0 && <p>Tu n’as encore joué aucune partie. Lance-toi depuis le menu !</p>}
       {page && page.items.length > 0 && (
         <>
@@ -66,8 +79,9 @@ export function HistoryScreen({ onBack }: { onBack: () => void }) {
               {page.items.map((s) => (
                 <tr key={s.id}>
                   <td>{new Date(s.startedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
-                  <td>{MODES[s.mode]}</td>
-                  <td>{STATUSES[s.status]}</td>
+                  {/* Lecture tolérante : une valeur ajoutée plus tard au contrat s'affiche telle quelle. */}
+                  <td>{MODES[s.mode] ?? s.mode}</td>
+                  <td>{STATUSES[s.status] ?? s.status}</td>
                   <td className="num">{s.score}</td>
                   <td className="num">{formatDuration(s.durationMs)}</td>
                   <td>{s.ranked ? 'Classée' : 'Hors classement'}</td>
@@ -80,7 +94,7 @@ export function HistoryScreen({ onBack }: { onBack: () => void }) {
               <button
                 type="button"
                 className="btn btn--ghost"
-                disabled={offset === 0}
+                disabled={loading || offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
               >
                 Plus récentes
@@ -91,7 +105,7 @@ export function HistoryScreen({ onBack }: { onBack: () => void }) {
               <button
                 type="button"
                 className="btn btn--ghost"
-                disabled={last >= page.total}
+                disabled={loading || last >= page.total}
                 onClick={() => setOffset(offset + PAGE_SIZE)}
               >
                 Plus anciennes

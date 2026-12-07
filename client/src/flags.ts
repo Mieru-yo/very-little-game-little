@@ -17,3 +17,17 @@ export const flags = {
    */
   durationAssisted: flag('VITE_FLAG_DURATION_ASSISTED', mock),
 };
+
+/**
+ * Date à laquelle chaque flag doit avoir disparu du code : une fois la bascule faite, on supprime
+ * le flag et la branche « éteint ». Passé cette date, le mode développement le rappelle en console.
+ */
+export const flagRemoveBy: Record<keyof typeof flags, string> = {
+  durationAssisted: '2027-01-31',
+};
+
+if (import.meta.env.DEV) {
+  for (const [name, date] of Object.entries(flagRemoveBy)) {
+    if (Date.now() > Date.parse(date)) console.warn(`Flag « ${name} » à retirer depuis le ${date}.`);
+  }
+}
