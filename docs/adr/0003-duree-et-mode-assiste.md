@@ -31,14 +31,17 @@ Contraintes :
    - aucune perte de PV ;
    - une mauvaise réponse déjà éliminée à l'ouverture de chaque question ;
    - pas de `SLOW_TIME` ;
-   - hors classement et rien n'est envoyé au hub.
+   - les pauses restent possibles, comme en mode normal, et comptent dans la durée ;
+   - hors classement et rien n'est envoyé au hub ;
+   - exclu des statistiques du back-office (temps moyen, taux de réussite).
 4. **`deadlineAt` reste une chaîne non nulle** en mode assisté. Le serveur l'ignore, et le front
    masque le chrono d'après `session.mode`.
 5. **Historique** : `GET /sessions`, paginé, avec `ranked` pour signaler les parties hors classement.
 6. **Étendre, migrer, contracter** :
    - Étendre : le back sert l'ancien et le nouveau comportement. `mode` absent vaut `NORMAL`, et
-     `TRAINING` reste accepté. Chaque création de partie en ancien ou en nouveau comportement est
-     journalisée (`[compat] POST /sessions ancien|nouveau …`).
+     `TRAINING` reste accepté. Chaque création de partie est journalisée :
+     `[compat] POST /sessions ancien|nouveau|commun …`. `commun` correspond à `NORMAL` explicite, que
+     les deux fronts envoient : c'est la référence pour juger si les lignes `ancien` sont du bruit.
    - Migrer : le front bascule derrière un flag, contre le mock puis contre le vrai back.
    - Contracter : retirer `TRAINING` passera par une PR `feat(contract)!`, une fois que les journaux
      ne montrent plus d'appel `ancien`. La date reste à fixer.
@@ -58,6 +61,8 @@ Contraintes :
   qui fait un `switch` sans cas par défaut. Risque accepté : l'ancien front ne peut pas créer de
   partie assistée, et il ne compare `mode` qu'à `TRAINING`.
 - − **Une partie assistée ne peut pas être perdue**, puisqu'il n'y a ni perte de PV ni timeout.
+- − **La pause n'a rien à geler en mode assisté.** Elle reste permise pour ne pas ajouter un cas 409
+  au contrat, mais elle allonge la durée affichée dans l'historique.
 - − **Les égalités déjà présentes au classement sont réordonnées** par la durée, avec effet rétroactif.
 
 ## Alternatives écartées

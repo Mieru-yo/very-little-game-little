@@ -27,7 +27,11 @@ export async function leaderboard(limit: number): Promise<LeaderboardEntry[]> {
     }));
 }
 
-/** Taux de réussite et temps moyen par question, sur les questions closes (réussies ou ratées). */
+/**
+ * Taux de réussite et temps moyen par question, sur les questions closes (réussies ou ratées).
+ * Les parties assistées sont exclues : sans chrono et avec une réponse retirée d'office, elles
+ * fausseraient le temps moyen et le taux de réussite.
+ */
 export async function questionStats(): Promise<QuestionStatDTO[]> {
   const rows = await prisma.$queryRaw<
     {
@@ -47,7 +51,7 @@ export async function questionStats(): Promise<QuestionStatDTO[]> {
            AVG(EXTRACT(EPOCH FROM (sq."resolvedAt" - sq."startedAt")) * 1000) AS "avgMs"
     FROM "Question" q
     JOIN "Theme" t ON t.id = q."themeId"
-    LEFT JOIN "SessionQuestion" sq
+    LEFT JOIN ("SessionQuestion" sq JOIN "GameSession" gs ON gs.id = sq."sessionId" AND gs.mode <> 'ASSISTED')
       ON sq."questionId" = q.id AND sq.status IN ('CLEARED', 'FAILED') AND sq."resolvedAt" IS NOT NULL
     GROUP BY q.id, t.slug, t."order"
     ORDER BY t."order", q.kind, q."createdAt"

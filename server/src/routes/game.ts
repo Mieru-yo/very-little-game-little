@@ -27,6 +27,8 @@ function logModeCompat(userId: string, requested: unknown, mode: GameMode): void
     console.info(`[compat] POST /sessions ancien : mode TRAINING (user=${userId})`);
   } else if (mode === 'ASSISTED') {
     console.info(`[compat] POST /sessions nouveau : mode ASSISTED (user=${userId})`);
+  } else {
+    console.info(`[compat] POST /sessions commun : mode NORMAL (user=${userId})`);
   }
 }
 

@@ -11,12 +11,13 @@ import {
   type LeaderboardEntry,
   type Page,
   type PublicQuestion,
+  type QuestionStatDTO,
   type SessionHistoryItem,
   type SessionSummaryDTO,
   type ShotResponse,
 } from '@fps/shared';
 import { rng } from '../src/lib/clock.js';
-import { app, bearer, freezeTime, prisma, registerPlayer, splitAnswers } from './helpers.js';
+import { app, bearer, freezeTime, loginAdmin, prisma, registerPlayer, splitAnswers } from './helpers.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -409,6 +410,42 @@ describe('mode assisté', () => {
     expect(hit).toMatchObject({ outcome: 'HIT_CORRECT', questionClosed: true });
     expect(hit.session).toMatchObject({ hp: 100, combo: 0 });
   });
+
+  it('garde la pause, qui compte dans la durée', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    time.at(question, 1000);
+    await request(app).post(`/sessions/${session.id}/pause`).set(bearer(player.accessToken)).expect(200);
+    time.advance(10_000);
+    const resumed = await request(app)
+      .post(`/sessions/${session.id}/resume`)
+      .set(bearer(player.accessToken))
+      .expect(200);
+    expect(Date.parse(resumed.body.question.startedAt) - Date.parse(question.startedAt)).toBe(10_000);
+
+    await request(app).post(`/sessions/${session.id}/end`).set(bearer(player.accessToken)).expect(200);
+    const summary = await summaryOf(player.accessToken, session.id);
+    expect(summary.durationMs).toBe(FIRST_QUESTION_DELAY_MS + 1000 + 10_000);
+  });
+
+  it('ne compte pas dans les statistiques du back-office', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const adminToken = await loginAdmin();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    const { questionId } = await prisma.sessionQuestion.findUniqueOrThrow({ where: { id: question.id } });
+    const statOf = async () => {
+      const res = await request(app).get('/stats/questions').set(bearer(adminToken)).expect(200);
+      return (res.body as QuestionStatDTO[]).find((q) => q.questionId === questionId)!;
+    };
+    const before = await statOf();
+
+    time.at(question, 15 * 60_000);
+    const res = await clear(player.accessToken, session.id, question);
+    expect(res.questionClosed).toBe(true);
+    expect(await statOf()).toEqual(before);
+  });
 });
 
 describe('compatibilité ancien et nouveau front', () => {
@@ -427,6 +464,7 @@ describe('compatibilité ancien et nouveau front', () => {
       expect.stringContaining('ancien : mode absent'),
       expect.stringContaining('ancien : mode TRAINING'),
       expect.stringContaining('nouveau : mode ASSISTED'),
+      expect.stringContaining('commun : mode NORMAL'),
     ]);
   });
 });
