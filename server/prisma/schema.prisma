@@ -24,6 +24,7 @@ enum QuestionKind {
 enum GameMode {
   NORMAL
   TRAINING
+  ASSISTED
 }
 
 enum SessionStatus {

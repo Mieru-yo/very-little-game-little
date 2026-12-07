@@ -19,14 +19,18 @@ import {
   STARTING_HP,
   TIMEOUT_PENALTY,
   comboMultiplier,
+  isRanked,
   questionPoints,
+  sessionDurationMs,
   type BonusDrop,
   type BonusType,
   type CreateSessionResponse,
   type EndSessionResponse,
   type GameMode,
+  type Page,
   type PublicQuestion,
   type SessionDetailResponse,
+  type SessionHistoryItem,
   type SessionStateDTO,
   type SessionSummaryDTO,
   type ShotOutcome,
@@ -192,6 +196,31 @@ async function loadActive(tx: Tx, session: LockedSession): Promise<ActiveQuestio
   return sq;
 }
 
+/**
+ * Arme la question à `position`. En mode assisté, une mauvaise réponse est déjà éliminée
+ * s'il en reste au moins deux.
+ */
+async function activateQuestion(tx: Tx, mode: GameMode, sessionId: string, position: number, startedAt: Date) {
+  const sq = await tx.sessionQuestion.findUniqueOrThrow({
+    where: { sessionId_position: { sessionId, position } },
+    include: { question: { include: { answers: true } } },
+  });
+  let eliminated: string[] | undefined;
+  if (mode === 'ASSISTED') {
+    const wrong = sq.answerOrder.filter((id) => sq.question.answers.some((a) => a.id === id && !a.isCorrect));
+    if (wrong.length >= 2) eliminated = [wrong[Math.floor(rng.next() * wrong.length)]!];
+  }
+  await tx.sessionQuestion.update({
+    where: { id: sq.id },
+    data: {
+      status: 'ACTIVE',
+      startedAt,
+      deadlineAt: new Date(startedAt.getTime() + sq.question.timeLimitMs),
+      eliminated,
+    },
+  });
+}
+
 // --- Création -----------------------------------------------------------
 
 export async function createSession(userId: string, mode: GameMode): Promise<CreateSessionResponse> {
@@ -247,19 +276,7 @@ export async function createSession(userId: string, mode: GameMode): Promise<Cre
       },
     });
 
-    const first = await tx.sessionQuestion.findUniqueOrThrow({
-      where: { sessionId_position: { sessionId: session.id, position: 0 } },
-      include: { question: true },
-    });
-    const startedAt = new Date(now.getTime() + FIRST_QUESTION_DELAY_MS);
-    await tx.sessionQuestion.update({
-      where: { id: first.id },
-      data: {
-        status: 'ACTIVE',
-        startedAt,
-        deadlineAt: new Date(startedAt.getTime() + first.question.timeLimitMs),
-      },
-    });
+    await activateQuestion(tx, mode, session.id, 0, new Date(now.getTime() + FIRST_QUESTION_DELAY_MS));
 
     const active = await loadActive(tx, { ...session, total: series.length });
     return {
@@ -310,7 +327,35 @@ export async function getSummary(userId: string, sessionId: string): Promise<Ses
     bestCombo,
     startedAt: session.startedAt.toISOString(),
     endedAt: session.endedAt?.toISOString() ?? null,
+    durationMs: sessionDurationMs(session.startedAt, session.endedAt),
     hub: hubScoreOf(rest),
+  };
+}
+
+export async function listSessions(userId: string, limit: number, offset: number): Promise<Page<SessionHistoryItem>> {
+  const [total, sessions] = await prisma.$transaction([
+    prisma.gameSession.count({ where: { userId } }),
+    prisma.gameSession.findMany({
+      where: { userId },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      skip: offset,
+      take: limit,
+    }),
+  ]);
+  return {
+    limit,
+    offset,
+    total,
+    items: sessions.map((s) => ({
+      id: s.id,
+      mode: s.mode,
+      status: s.status,
+      score: s.score,
+      ranked: isRanked(s.mode, s.status),
+      startedAt: s.startedAt.toISOString(),
+      endedAt: s.endedAt?.toISOString() ?? null,
+      durationMs: sessionDurationMs(s.startedAt, s.endedAt),
+    })),
   };
 }
 
@@ -332,7 +377,7 @@ export async function shoot(userId: string, sessionId: string, answerId: string)
     const sq = await loadActive(tx, session);
 
     if (now < sq.startedAt) throw conflict('La question n’a pas encore commencé');
-    if (now >= sq.deadlineAt) return resolveTimeout(tx, session, sq, now);
+    if (now >= sq.deadlineAt && session.mode !== 'ASSISTED') return resolveTimeout(tx, session, sq, now);
 
     const displayed = displayedAnswers(sq);
     const answer = displayed.find((a) => a.id === answerId);
@@ -417,7 +462,7 @@ function rollBonus(session: GameSession, hp: number, remainingWrong: number): Bo
   if (rng.next() >= BONUS_DROP_CHANCE) return null;
   const options: BonusType[] = [];
   if (remainingWrong >= 2) options.push('REMOVE_WRONG');
-  if (remainingWrong >= 1) options.push('SLOW_TIME');
+  if (remainingWrong >= 1 && session.mode !== 'ASSISTED') options.push('SLOW_TIME');
   if (session.mode === 'NORMAL' && hp < STARTING_HP) options.push('HEAL');
   if (options.length === 0) return null;
   return options[Math.floor(rng.next() * options.length)]!;
@@ -428,6 +473,7 @@ export async function timeout(userId: string, sessionId: string): Promise<ShotRe
     const now = clock.now();
     let session = await lockSession(tx, sessionId, userId);
     assertInProgress(session);
+    if (session.mode === 'ASSISTED') throw conflict('Pas de chrono en mode assisté');
     session = await settlePause(tx, session, now);
     assertNotPaused(session);
     const sq = await loadActive(tx, session);
@@ -465,10 +511,10 @@ async function closeQuestion(
   sq: ActiveQuestion,
   p: CloseParams,
 ): Promise<ShotResponse> {
-  const training = session.mode === 'TRAINING';
-  const hp = training ? session.hp : Math.max(0, session.hp - p.penalty);
+  const hp = session.mode === 'NORMAL' ? Math.max(0, session.hp - p.penalty) : session.hp;
   const timeLimitMs = sq.deadlineAt.getTime() - sq.startedAt.getTime();
-  const points = p.cleared ? questionPoints(sq.question.basePoints, session.combo, p.elapsedMs, timeLimitMs) : 0;
+  const timed = session.mode !== 'ASSISTED';
+  const points = p.cleared ? questionPoints(sq.question.basePoints, session.combo, p.elapsedMs, timeLimitMs, timed) : 0;
   const combo = p.cleared ? session.combo + 1 : 0;
 
   await tx.sessionQuestion.update({
@@ -503,16 +549,9 @@ async function closeQuestion(
 
   let nextQuestion: PublicQuestion | null = null;
   if (status === 'IN_PROGRESS') {
-    const next = await tx.sessionQuestion.findUniqueOrThrow({
-      where: { sessionId_position: { sessionId: session.id, position: nextIndex } },
-      include: { question: true },
-    });
     // La suivante démarre après un délai de lecture de l'explication.
     const startedAt = new Date(p.now.getTime() + INTER_QUESTION_DELAY_MS);
-    await tx.sessionQuestion.update({
-      where: { id: next.id },
-      data: { status: 'ACTIVE', startedAt, deadlineAt: new Date(startedAt.getTime() + next.question.timeLimitMs) },
-    });
+    await activateQuestion(tx, session.mode, session.id, nextIndex, startedAt);
     const active = await loadQuestionAt(tx, session.id, nextIndex);
     nextQuestion = active ? toPublicQuestion(active, session.total) : null;
   }

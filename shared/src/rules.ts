@@ -2,6 +2,7 @@
  * Règles de partie figées dans docs/conception.md.
  * Le serveur est seul à les appliquer ; le client ne s'en sert que pour l'affichage.
  */
+import type { GameMode, SessionStatus } from './dto.js';
 
 export const STARTING_HP = 100;
 /** Tirer sur la bonne réponse : la question est ratée. */
@@ -35,15 +36,27 @@ export function speedBonus(elapsedMs: number, timeLimitMs: number): number {
 /**
  * Points d'une question réussie = basePoints × multiplicateur × bonus de vitesse, arrondi.
  * Le multiplicateur est celui du combo atteint avant cette réussite (première réussite : × 1) ;
- * le combo monte d'un cran ensuite.
+ * le combo monte d'un cran ensuite. Sans chrono (mode assisté), le bonus de vitesse vaut × 1.
  */
 export function questionPoints(
   basePoints: number,
   comboBefore: number,
   elapsedMs: number,
   timeLimitMs: number,
+  timed = true,
 ): number {
-  return Math.round(basePoints * comboMultiplier(comboBefore) * speedBonus(elapsedMs, timeLimitMs));
+  const speed = timed ? speedBonus(elapsedMs, timeLimitMs) : 1;
+  return Math.round(basePoints * comboMultiplier(comboBefore) * speed);
+}
+
+/** Durée d'une partie = fin − début, pauses comprises ; null tant qu'elle n'est pas finie. */
+export function sessionDurationMs(startedAt: Date, endedAt: Date | null): number | null {
+  return endedAt ? Math.max(0, endedAt.getTime() - startedAt.getTime()) : null;
+}
+
+/** Seule une partie NORMAL terminée WON ou LOST compte au classement et part au hub. */
+export function isRanked(mode: GameMode, status: SessionStatus): boolean {
+  return mode === 'NORMAL' && (status === 'WON' || status === 'LOST');
 }
 
 /** Délai entre la clôture d'une question et le début de la suivante (lecture de l'explication). */

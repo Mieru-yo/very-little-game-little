@@ -8,9 +8,13 @@ import * as game from '../services/game.js';
 import { leaderboard } from '../services/leaderboard.js';
 
 const idParam = z.object({ id: z.string().min(1).max(64) });
-const createSchema = z.object({ mode: z.enum(['NORMAL', 'TRAINING']).default('NORMAL') });
+const createSchema = z.object({ mode: z.enum(['NORMAL', 'TRAINING', 'ASSISTED']).default('NORMAL') });
 const shotSchema = z.object({ answerId: z.string().min(1).max(64) });
 const leaderboardQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
+const pageQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
 
 export const gameRouter = Router();
 
@@ -37,6 +41,11 @@ const sessions = Router();
 sessions.use(requireAuth, (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
+});
+
+sessions.get('/', async (req, res) => {
+  const { limit, offset } = parse(pageQuery, req.query);
+  res.json(await game.listSessions(currentUser(req).sub, limit, offset));
 });
 
 sessions.post('/', async (req, res) => {

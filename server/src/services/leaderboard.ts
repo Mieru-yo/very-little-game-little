@@ -1,20 +1,30 @@
-import type { LeaderboardEntry, QuestionStatDTO } from '@fps/shared';
+import { sessionDurationMs, type LeaderboardEntry, type QuestionStatDTO } from '@fps/shared';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 
-/** Meilleure partie NORMAL terminée (gagnée ou perdue) de chaque joueur. */
+/**
+ * Meilleure partie NORMAL terminée (gagnée ou perdue) de chaque joueur.
+ * Tri : score décroissant, puis durée croissante, puis fin de partie la plus ancienne.
+ */
 export async function leaderboard(limit: number): Promise<LeaderboardEntry[]> {
-  const rows = await prisma.$queryRaw<{ pseudo: string; score: number; endedAt: Date }[]>`
-    SELECT DISTINCT ON (s."userId") u.pseudo, s.score, s."endedAt"
+  const rows = await prisma.$queryRaw<{ pseudo: string; score: number; startedAt: Date; endedAt: Date }[]>`
+    SELECT DISTINCT ON (s."userId") u.pseudo, s.score, s."startedAt", s."endedAt"
     FROM "GameSession" s
     JOIN "User" u ON u.id = s."userId"
     WHERE s.mode = 'NORMAL' AND s.status IN ('WON', 'LOST') AND s."endedAt" IS NOT NULL
-    ORDER BY s."userId", s.score DESC, s."endedAt" ASC
+    ORDER BY s."userId", s.score DESC, s."endedAt" - s."startedAt" ASC, s."endedAt" ASC
   `;
   return rows
-    .sort((a, b) => b.score - a.score || a.endedAt.getTime() - b.endedAt.getTime())
+    .map((r) => ({ ...r, durationMs: sessionDurationMs(r.startedAt, r.endedAt)! }))
+    .sort((a, b) => b.score - a.score || a.durationMs - b.durationMs || a.endedAt.getTime() - b.endedAt.getTime())
     .slice(0, limit)
-    .map((r, i) => ({ rank: i + 1, pseudo: r.pseudo, score: r.score, endedAt: r.endedAt.toISOString() }));
+    .map((r, i) => ({
+      rank: i + 1,
+      pseudo: r.pseudo,
+      score: r.score,
+      durationMs: r.durationMs,
+      endedAt: r.endedAt.toISOString(),
+    }));
 }
 
 /** Taux de réussite et temps moyen par question, sur les questions closes (réussies ou ratées). */

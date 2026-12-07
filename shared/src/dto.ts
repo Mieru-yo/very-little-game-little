@@ -5,7 +5,7 @@
  */
 
 export type Role = 'PLAYER' | 'ADMIN';
-export type GameMode = 'NORMAL' | 'TRAINING';
+export type GameMode = 'NORMAL' | 'TRAINING' | 'ASSISTED';
 export type SessionStatus = 'IN_PROGRESS' | 'WON' | 'LOST' | 'ABANDONED';
 export type QuestionKind = 'STANDARD' | 'BOSS';
 export type SessionQuestionStatus = 'PENDING' | 'ACTIVE' | 'CLEARED' | 'FAILED';
@@ -160,8 +160,29 @@ export interface SessionSummaryDTO {
   bestCombo: number;
   startedAt: string;
   endedAt: string | null;
+  /** Mesurée par le serveur ; null tant que la partie est en cours. */
+  durationMs: number | null;
   /** Envoi du score au hub ; null tant que la partie est en cours. */
   hub: HubScore | null;
+}
+
+/** GET /sessions — historique du joueur, tous modes. */
+export interface SessionHistoryItem {
+  id: string;
+  mode: GameMode;
+  status: SessionStatus;
+  score: number;
+  ranked: boolean;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface Page<T> {
+  items: T[];
+  limit: number;
+  offset: number;
+  total: number;
 }
 
 // --- Hub Full-Stack Quest -----------------------------------------------
@@ -195,6 +216,7 @@ export interface LeaderboardEntry {
   rank: number;
   pseudo: string;
   score: number;
+  durationMs: number;
   endedAt: string;
 }
 

@@ -5,7 +5,7 @@
 import type { GameSession, HubLink } from '@prisma/client';
 import { decodeJwt } from 'jose';
 import { z } from 'zod';
-import type { HubLinkDTO, HubPlayer, HubScore } from '@fps/shared';
+import { isRanked, sessionDurationMs, type HubLinkDTO, type HubPlayer, type HubScore } from '@fps/shared';
 import { prisma } from '../db.js';
 import { env } from '../env.js';
 import { clock } from '../lib/clock.js';
@@ -91,9 +91,7 @@ export async function getHubPlayer(userId: string): Promise<HubLinkDTO> {
 }
 
 async function sendScore(session: GameSession): Promise<HubScore> {
-  if (session.mode !== 'NORMAL' || (session.status !== 'WON' && session.status !== 'LOST')) {
-    return { status: 'NOT_RANKED', result: null };
-  }
+  if (!isRanked(session.mode, session.status)) return { status: 'NOT_RANKED', result: null };
   const link = await prisma.hubLink.findUnique({ where: { userId: session.userId } });
   // Seul le lien en place au début de la partie compte : un lien posé ensuite peut viser un autre joueur.
   if (!link || link.linkedAt > session.startedAt || link.expiresAt <= session.startedAt) {
@@ -110,7 +108,7 @@ async function sendScore(session: GameSession): Promise<HubScore> {
     gameId: manifest.id,
     level: HUB_LEVEL,
     score: Math.min(session.score, env.FSQ_SCORE_MAX),
-    durationMs: Math.max(0, (session.endedAt ?? clock.now()).getTime() - session.startedAt.getTime()),
+    durationMs: sessionDurationMs(session.startedAt, session.endedAt ?? clock.now()),
   };
   try {
     const res = await callHub('/api/v1/scores', {
