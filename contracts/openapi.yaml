@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Pan ! Mauvaise réponse
-  version: 0.3.0
+  version: 0.4.0
   summary: Contrat HTTP de l'API du FPS éducatif.
   description: |
     Le serveur est l'arbitre. Le client affiche l'état renvoyé ici et n'invente ni score,
@@ -14,6 +14,7 @@ info:
     - La bonne réponse, l'explication et le lien MDN ne sortent qu'une fois la question
       close (`reveal`), que la clôture vienne d'un tir, d'un timeout ou d'un chrono déjà échu.
     - Toutes les réponses de partie portent `serverNow`. Le client cale son chrono dessus.
+    - La durée d'une partie (`durationMs`) est mesurée par le serveur. Aucune requête n'en accepte.
     - Les identifiants sont des chaînes opaques (cuid), 1 à 64 caractères.
     - JSON partout, UTF-8. Corps limité à 32 Ko (au-delà : 413).
     - Les corps de requête ont `additionalProperties: false` : une propriété inconnue est refusée (422), pas ignorée.
@@ -34,7 +35,10 @@ info:
     - 3 pauses de 30 s maximum. Pendant la pause, tirs et timeout répondent 409.
     - La première question démarre 3 s après la création. Entre deux questions, 6 s de lecture :
       `startedAt` peut être dans le futur, un tir avant est un 409.
-    - Mode `TRAINING` : même arbitrage, aucune perte de PV, hors classement.
+    - Mode `ASSISTED` : pas de chrono, aides, aucune perte de PV, hors classement (détail dans `GameMode`).
+    - Mode `TRAINING` : même arbitrage, aucune perte de PV, hors classement. Conservé pour le front actuel.
+    - Durée d'une partie : `durationMs` = `endedAt` − `startedAt`, pauses comprises. La même valeur
+      sert au bilan, au classement, à l'historique et à l'envoi au hub.
     - Bonus éventuel sur un tir qui élimine une mauvaise réponse : `SLOW_TIME` (+5 s),
       `REMOVE_WRONG` (une mauvaise restante, s'il en reste au moins deux), `HEAL` (+15 PV, plafonné à 100, mode normal).
 
@@ -80,7 +84,7 @@ tags:
   - name: Authentification
     description: Compte joueur, jeton d'accès et cookie de refresh.
   - name: Partie
-    description: Création, reprise, tirs, timeout, pause et abandon. Réservé au propriétaire.
+    description: Création, historique, reprise, tirs, timeout, pause et abandon. Réservé au propriétaire.
   - name: Public
     description: Thèmes et classement, sans authentification.
   - name: Administration
@@ -290,8 +294,9 @@ paths:
       summary: Classement des meilleures parties normales
       description: |
         Une entrée par joueur : sa meilleure partie `NORMAL` terminée `WON` ou `LOST`.
-        Les abandons et le mode entraînement sont exclus. Tri : score décroissant,
-        puis fin de partie la plus ancienne.
+        Les abandons et les modes `TRAINING` et `ASSISTED` sont exclus. Tri : score décroissant,
+        puis `durationMs` croissant (à score égal, le plus rapide passe devant), puis fin de
+        partie la plus ancienne. La meilleure partie d'un joueur se choisit dans le même ordre.
       security: []
       parameters:
         - $ref: '#/components/parameters/PageLimit'
@@ -320,6 +325,38 @@ paths:
           $ref: '#/components/responses/Internal'
 
   /sessions:
+    get:
+      tags: [Partie]
+      operationId: listSessions
+      summary: Historique des parties du joueur
+      description: |
+        Parties du joueur connecté, tous modes et tous statuts, de la plus récente à la plus
+        ancienne (`startedAt` décroissant). Les parties `ASSISTED` y figurent avec `ranked` à faux.
+      parameters:
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        '200':
+          description: Page d'historique.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionHistoryPage'
+              examples:
+                parties:
+                  $ref: '#/components/examples/SessionHistoryPage'
+                vide:
+                  $ref: '#/components/examples/SessionHistoryEmpty'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '500':
+          $ref: '#/components/responses/Internal'
+
     post:
       tags: [Partie]
       operationId: createSession
@@ -347,6 +384,8 @@ paths:
               examples:
                 normale:
                   $ref: '#/components/examples/SessionCreated'
+                assistee:
+                  $ref: '#/components/examples/SessionCreatedAssisted'
         '422':
           $ref: '#/components/responses/Validation'
         '401':
@@ -426,6 +465,7 @@ paths:
                     bestCombo: 2
                     startedAt: '2026-10-27T10:00:00.000Z'
                     endedAt: '2026-10-27T10:03:00.000Z'
+                    durationMs: 180000
                     hub: { status: NOT_LINKED, result: null }
                     session:
                       id: clsession
@@ -448,6 +488,7 @@ paths:
                     bestCombo: 2
                     startedAt: '2026-10-27T10:00:00.000Z'
                     endedAt: '2026-10-27T10:03:00.000Z'
+                    durationMs: 180000
                     hub: { status: FAILED, result: null }
                     session:
                       id: clsession
@@ -470,6 +511,7 @@ paths:
                     bestCombo: 1
                     startedAt: '2026-10-27T10:00:00.000Z'
                     endedAt: null
+                    durationMs: null
                     hub: null
                     session:
                       id: clsession
@@ -503,14 +545,15 @@ paths:
       description: |
         `answerId` doit appartenir à la question active et ne pas être déjà éliminée.
         Si l'horloge serveur a dépassé `deadlineAt`, le tir est traité comme un timeout
-        (`outcome` = `TIMEOUT`) et la question est ratée.
+        (`outcome` = `TIMEOUT`) et la question est ratée. En mode `ASSISTED`, l'échéance est
+        ignorée : le tir est arbitré normalement.
 
         Issues :
 
         - `ELIMINATED_WRONG` : la cible tombe, la question continue. Un bonus peut tomber.
           Si c'était la dernière mauvaise réponse, la question est réussie et close.
-        - `HIT_CORRECT` : −25 PV (0 en entraînement), question ratée, combo remis à 0.
-        - `TIMEOUT` : −20 PV (0 en entraînement), question ratée, combo remis à 0.
+        - `HIT_CORRECT` : −25 PV (0 en entraînement et en assisté), question ratée, combo remis à 0.
+        - `TIMEOUT` : −20 PV (0 en entraînement), question ratée, combo remis à 0. Jamais en assisté.
 
         Question close et partie encore en cours : `nextQuestion` est la suivante,
         avec un `startedAt` 6 s plus tard. Dernière question close avec des PV :
@@ -724,6 +767,7 @@ paths:
       description: |
         Refusé tant que `serverNow` < `deadlineAt`. Même effet qu'un tir arrivé après
         l'échéance : −20 PV (0 en entraînement), question `FAILED`, combo à 0.
+        Toujours refusé en mode `ASSISTED`, qui n'a pas de chrono.
       parameters:
         - $ref: '#/components/parameters/SessionId'
       responses:
@@ -769,7 +813,7 @@ paths:
         '404':
           $ref: '#/components/responses/SessionNotFound'
         '409':
-          description: Chrono pas encore échu, partie en pause, ou partie déjà terminée.
+          description: Chrono pas encore échu, partie assistée, partie en pause, ou partie déjà terminée.
           content:
             application/json:
               schema:
@@ -778,6 +822,9 @@ paths:
                 early:
                   value:
                     error: { code: CONFLICT, message: Le chrono n’est pas écoulé }
+                assisted:
+                  value:
+                    error: { code: CONFLICT, message: Pas de chrono en mode assisté }
                 paused:
                   value:
                     error: { code: CONFLICT, message: La partie est en pause }
@@ -1445,13 +1492,14 @@ components:
         items:
           - { id: cltheme, slug: http, name: HTTP, scenery: tunnel, order: 1, intro: 'Statuts, méthodes et en-têtes.' }
     LeaderboardPage:
-      summary: Classement avec une entrée
+      summary: Égalité de score départagée par la durée
       value:
         limit: 20
         offset: 0
-        total: 1
+        total: 2
         items:
-          - { rank: 1, pseudo: neo, score: 2400, endedAt: '2026-10-27T10:12:00.000Z' }
+          - { rank: 1, pseudo: neo, score: 2400, durationMs: 720000, endedAt: '2026-10-27T10:12:00.000Z' }
+          - { rank: 2, pseudo: trinity, score: 2400, durationMs: 745000, endedAt: '2026-10-27T09:40:00.000Z' }
     LeaderboardEmpty:
       summary: Aucune partie classée
       value: { limit: 20, offset: 0, total: 0, items: [] }
@@ -1485,6 +1533,39 @@ components:
             - { id: cla2, text: Interdit }
             - { id: cla3, text: Introuvable }
           eliminatedAnswerIds: []
+          timeLimitMs: 20000
+          startedAt: '2026-10-27T10:00:03.000Z'
+          deadlineAt: '2026-10-27T10:00:23.000Z'
+    SessionCreatedAssisted:
+      summary: Partie assistée, une mauvaise réponse déjà éliminée, pas de chrono
+      value:
+        serverNow: '2026-10-27T10:00:00.000Z'
+        session:
+          id: clsession
+          mode: ASSISTED
+          status: IN_PROGRESS
+          score: 0
+          hp: 100
+          combo: 0
+          multiplier: 1
+          currentIndex: 0
+          total: 30
+          paused: false
+          pauseEndsAt: null
+          pausesLeft: 3
+        question:
+          id: clsq1
+          position: 0
+          total: 30
+          zone: 1
+          kind: STANDARD
+          themeSlug: http
+          statement: Que signifie le statut 401 ?
+          answers:
+            - { id: cla1, text: Non authentifié }
+            - { id: cla2, text: Interdit }
+            - { id: cla3, text: Introuvable }
+          eliminatedAnswerIds: [cla3]
           timeLimitMs: 20000
           startedAt: '2026-10-27T10:00:03.000Z'
           deadlineAt: '2026-10-27T10:00:23.000Z'
@@ -1584,6 +1665,7 @@ components:
         bestCombo: 6
         startedAt: '2026-10-27T10:00:00.000Z'
         endedAt: '2026-10-27T10:12:00.000Z'
+        durationMs: 720000
         hub:
           status: SENT
           result: { accepted: true, xpGained: 120 }
@@ -1616,6 +1698,32 @@ components:
           paused: false
           pauseEndsAt: null
           pausesLeft: 3
+    SessionHistoryPage:
+      summary: Une partie assistée et une partie classée
+      value:
+        limit: 20
+        offset: 0
+        total: 2
+        items:
+          - id: clsession2
+            mode: ASSISTED
+            status: WON
+            score: 1900
+            ranked: false
+            startedAt: '2026-10-28T09:00:00.000Z'
+            endedAt: '2026-10-28T09:20:00.000Z'
+            durationMs: 1200000
+          - id: clsession
+            mode: NORMAL
+            status: WON
+            score: 2400
+            ranked: true
+            startedAt: '2026-10-27T10:00:00.000Z'
+            endedAt: '2026-10-27T10:12:00.000Z'
+            durationMs: 720000
+    SessionHistoryEmpty:
+      summary: Aucune partie jouée
+      value: { limit: 20, offset: 0, total: 0, items: [] }
     AdminQuestion:
       summary: Question du catalogue, avec la bonne réponse
       value:
@@ -1744,7 +1852,15 @@ components:
 
     GameMode:
       type: string
-      enum: [NORMAL, TRAINING]
+      enum: [NORMAL, TRAINING, ASSISTED]
+      description: |
+        - `NORMAL` : chrono, PV, classement et envoi du score au hub.
+        - `ASSISTED` : pour débuter. Pas de chrono : aucun timeout, bonus de vitesse fixé à × 1.
+          Aucune perte de PV. À l'ouverture de chaque question, une mauvaise réponse est déjà
+          dans `eliminatedAnswerIds` s'il en reste au moins deux. Seul `REMOVE_WRONG` peut tomber.
+          Hors classement, rien n'est envoyé au hub, visible dans l'historique.
+        - `TRAINING` : arbitrage normal sans perte de PV, hors classement. Conservé pour le front
+          actuel ; le choix proposé au joueur est `NORMAL` ou `ASSISTED`.
 
     SessionStatus:
       type: string
@@ -1852,7 +1968,8 @@ components:
       type: object
       description: |
         Question de partie (`id` est celui de la `SessionQuestion`, pas du catalogue).
-        `startedAt` peut être dans le futur.
+        `startedAt` peut être dans le futur. En mode `ASSISTED`, `timeLimitMs` et `deadlineAt`
+        restent renseignés mais le serveur ne clôt jamais la question à l'échéance.
       required:
         - id
         - position
@@ -2095,7 +2212,7 @@ components:
 
     SessionSummary:
       type: object
-      required: [session, cleared, failed, bestCombo, startedAt, endedAt, hub]
+      required: [session, cleared, failed, bestCombo, startedAt, endedAt, durationMs, hub]
       properties:
         session:
           $ref: '#/components/schemas/SessionState'
@@ -2114,6 +2231,8 @@ components:
         endedAt:
           type: [string, 'null']
           format: date-time
+        durationMs:
+          $ref: '#/components/schemas/DurationMs'
         hub:
           oneOf:
             - $ref: '#/components/schemas/HubScore'
@@ -2148,7 +2267,7 @@ components:
         - `SENT` : le hub a répondu 201 avec `accepted: true`. `result` est renseigné.
         - `NOT_LINKED` : aucun joueur du hub associé au début de la partie (lancée hors du hub,
           ou lien déjà expiré). Rien n'est envoyé.
-        - `NOT_RANKED` : entraînement ou abandon. Rien n'est envoyé.
+        - `NOT_RANKED` : entraînement, partie assistée ou abandon. Rien n'est envoyé.
         - `FAILED` : score non enregistré. Le hub a répondu `accepted: false` (`result` est alors
           renseigné), a renvoyé une erreur, n'a pas répondu en 3 s, ou le lien a expiré pendant la partie.
 
@@ -2170,9 +2289,16 @@ components:
             `accepted: false`, sinon `null`. `xpGained` vaut 0 avec un jeton de bac à sable, ou si le
             niveau a déjà rapporté de l'XP aujourd'hui.
 
+    DurationMs:
+      type: [integer, 'null']
+      minimum: 0
+      description: |
+        Durée de la partie en millisecondes, mesurée par le serveur : `endedAt` − `startedAt`,
+        pauses comprises. `null` tant que la partie est en cours.
+
     LeaderboardEntry:
       type: object
-      required: [rank, pseudo, score, endedAt]
+      required: [rank, pseudo, score, durationMs, endedAt]
       properties:
         rank:
           type: integer
@@ -2182,9 +2308,40 @@ components:
         score:
           type: integer
           minimum: 0
+        durationMs:
+          type: integer
+          minimum: 0
+          description: Durée de la partie classée, mesurée par le serveur. Départage les égalités de score.
         endedAt:
           type: string
           format: date-time
+
+    SessionHistoryItem:
+      type: object
+      required: [id, mode, status, score, ranked, startedAt, endedAt, durationMs]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        mode:
+          $ref: '#/components/schemas/GameMode'
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        score:
+          type: integer
+          minimum: 0
+        ranked:
+          type: boolean
+          description: |
+            Vrai pour une partie `NORMAL` terminée `WON` ou `LOST`, la seule qui peut compter au
+            classement. Le classement ne garde que la meilleure de chaque joueur.
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: [string, 'null']
+          format: date-time
+        durationMs:
+          $ref: '#/components/schemas/DurationMs'
 
     QuestionStat:
       type: object
@@ -2258,6 +2415,17 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/LeaderboardEntry'
+
+    SessionHistoryPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/SessionHistoryItem'
 
     QuestionStatPage:
       allOf:
