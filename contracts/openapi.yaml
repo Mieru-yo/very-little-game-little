@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Pan ! Mauvaise réponse
-  version: 0.2.0
+  version: 0.3.0
   summary: Contrat HTTP de l'API du FPS éducatif.
   description: |
     Le serveur est l'arbitre. Le client affiche l'état renvoyé ici et n'invente ni score,
@@ -38,6 +38,14 @@ info:
     - Bonus éventuel sur un tir qui élimine une mauvaise réponse : `SLOW_TIME` (+5 s),
       `REMOVE_WRONG` (une mauvaise restante, s'il en reste au moins deux), `HEAL` (+15 PV, plafonné à 100, mode normal).
 
+    Hub Full-Stack Quest (`contracts/integration-v1.yaml`) : ce back est le seul à parler au hub.
+
+    - Le client lit `fsq_token` dans l'URL de lancement et le transmet à `POST /hub/link`.
+      Le back le vérifie avec `GET /api/v1/me` et l'associe au compte connecté.
+    - Une partie `NORMAL` terminée `WON` ou `LOST` envoie son score au hub (`POST /api/v1/scores`,
+      avec `X-Game-Key`) avant la réponse du dernier tir. Le résultat est lu dans `hub` du bilan.
+    - Ni la clé `X-Game-Key` ni le `fsq_token` ne sont renvoyés au client.
+
     Erreurs : un seul format, `{ "error": { "code", "message", "details"? } }`.
 
     | Statut | Code | Cas |
@@ -50,6 +58,7 @@ info:
     | 413 | `VALIDATION` | corps trop volumineux |
     | 429 | `RATE_LIMITED` | trop d'inscriptions ou de connexions |
     | 500 | `INTERNAL` | message générique |
+    | 502 | `HUB_UNAVAILABLE` | hub Full-Stack Quest injoignable ou réponse inattendue |
 
 servers:
   - url: http://localhost:43124
@@ -66,6 +75,8 @@ tags:
     description: Thèmes et classement, sans authentification.
   - name: Administration
     description: Questions et statistiques. Rôle `ADMIN`.
+  - name: Hub
+    description: Lien entre le compte du jeu et le joueur du hub Full-Stack Quest.
 
 paths:
   /health:
@@ -397,6 +408,72 @@ paths:
               examples:
                 bilan:
                   $ref: '#/components/examples/SessionSummary'
+                horsHub:
+                  summary: Partie lancée hors du hub
+                  value:
+                    cleared: 3
+                    failed: 4
+                    bestCombo: 2
+                    startedAt: '2026-10-27T10:00:00.000Z'
+                    endedAt: '2026-10-27T10:03:00.000Z'
+                    hub: { status: NOT_LINKED, result: null }
+                    session:
+                      id: clsession
+                      mode: NORMAL
+                      status: LOST
+                      score: 380
+                      hp: 0
+                      combo: 0
+                      multiplier: 1
+                      currentIndex: 6
+                      total: 30
+                      paused: false
+                      pauseEndsAt: null
+                      pausesLeft: 3
+                hubEnPanne:
+                  summary: Le hub n'a pas accepté le score
+                  value:
+                    cleared: 3
+                    failed: 4
+                    bestCombo: 2
+                    startedAt: '2026-10-27T10:00:00.000Z'
+                    endedAt: '2026-10-27T10:03:00.000Z'
+                    hub: { status: FAILED, result: null }
+                    session:
+                      id: clsession
+                      mode: NORMAL
+                      status: LOST
+                      score: 380
+                      hp: 0
+                      combo: 0
+                      multiplier: 1
+                      currentIndex: 6
+                      total: 30
+                      paused: false
+                      pauseEndsAt: null
+                      pausesLeft: 3
+                enCours:
+                  summary: Partie en cours, rien n'est encore envoyé
+                  value:
+                    cleared: 1
+                    failed: 0
+                    bestCombo: 1
+                    startedAt: '2026-10-27T10:00:00.000Z'
+                    endedAt: null
+                    hub: null
+                    session:
+                      id: clsession
+                      mode: NORMAL
+                      status: IN_PROGRESS
+                      score: 140
+                      hp: 100
+                      combo: 1
+                      multiplier: 1.25
+                      currentIndex: 1
+                      total: 30
+                      paused: false
+                      pauseEndsAt: null
+                      pausesLeft: 3
         '422':
           $ref: '#/components/responses/Validation'
         '401':
@@ -814,6 +891,91 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
 
+  /hub/link:
+    post:
+      tags: [Hub]
+      operationId: linkHubPlayer
+      summary: Associer le joueur du hub au compte connecté
+      description: |
+        Le back appelle `GET /api/v1/me` du hub avec `fsqToken`. Si le hub l'accepte,
+        le joueur est associé au compte, ce qui remplace un lien précédent. Le lien vaut
+        jusqu'à l'expiration du jeton (2 heures au plus). Le jeton reste côté serveur.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HubLinkRequest'
+      responses:
+        '200':
+          description: Joueur du hub associé.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubLink'
+              examples:
+                joueur:
+                  $ref: '#/components/examples/HubLink'
+        '422':
+          description: Corps invalide, ou jeton refusé par le hub (invalide, expiré ou émis pour un autre jeu).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                jetonRefuse:
+                  value:
+                    error:
+                      code: VALIDATION
+                      message: Le jeton du hub est invalide ou a expiré
+                      details:
+                        - { path: fsqToken, message: Jeton refusé par le hub }
+                inconnue:
+                  $ref: '#/components/examples/UnknownField'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '502':
+          $ref: '#/components/responses/HubUnavailable'
+
+  /hub/me:
+    get:
+      tags: [Hub]
+      operationId: getHubPlayer
+      summary: Joueur du hub associé au compte connecté
+      description: 404 si aucun joueur n'est associé, ou si le jeton du lien a expiré.
+      responses:
+        '200':
+          description: Joueur du hub associé.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubLink'
+              examples:
+                joueur:
+                  $ref: '#/components/examples/HubLink'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: Aucun joueur du hub associé, ou lien expiré.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              example:
+                error: { code: NOT_FOUND, message: Aucun joueur du hub associé }
+        '500':
+          $ref: '#/components/responses/Internal'
+
   /admin/questions:
     get:
       tags: [Administration]
@@ -1223,6 +1385,14 @@ components:
             $ref: '#/components/schemas/ApiError'
           example:
             error: { code: INTERNAL, message: Erreur interne }
+    HubUnavailable:
+      description: Le hub Full-Stack Quest ne répond pas, ou sa réponse ne suit pas `integration-v1.yaml`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            error: { code: HUB_UNAVAILABLE, message: Hub Full-Stack Quest injoignable }
 
   examples:
     HealthOk:
@@ -1390,14 +1560,21 @@ components:
           timeLimitMs: 20000
           startedAt: '2026-10-27T10:00:18.000Z'
           deadlineAt: '2026-10-27T10:00:38.000Z'
+    HubLink:
+      summary: Joueur du hub associé
+      value:
+        player: { playerId: p_42, pseudo: Neo, level: 7 }
     SessionSummary:
-      summary: Bilan après une victoire
+      summary: Bilan après une victoire, score envoyé au hub
       value:
         cleared: 28
         failed: 2
         bestCombo: 6
         startedAt: '2026-10-27T10:00:00.000Z'
         endedAt: '2026-10-27T10:12:00.000Z'
+        hub:
+          status: SENT
+          result: { accepted: true, xpGained: 120 }
         session:
           id: clsession
           mode: NORMAL
@@ -1532,6 +1709,7 @@ components:
                 - CONFLICT
                 - RATE_LIMITED
                 - INTERNAL
+                - HUB_UNAVAILABLE
             message:
               type: string
             details:
@@ -1905,7 +2083,7 @@ components:
 
     SessionSummary:
       type: object
-      required: [session, cleared, failed, bestCombo, startedAt, endedAt]
+      required: [session, cleared, failed, bestCombo, startedAt, endedAt, hub]
       properties:
         session:
           $ref: '#/components/schemas/SessionState'
@@ -1924,6 +2102,77 @@ components:
         endedAt:
           type: [string, 'null']
           format: date-time
+        hub:
+          oneOf:
+            - $ref: '#/components/schemas/HubScore'
+            - type: 'null'
+          description: Envoi du score au hub. `null` tant que la partie est en cours.
+
+    HubPlayer:
+      type: object
+      description: Copie de `Player` dans `contracts/integration-v1.yaml`.
+      required: [playerId, pseudo, level]
+      properties:
+        playerId:
+          type: string
+          pattern: '^p_[0-9]+$'
+        pseudo:
+          type: string
+        level:
+          type: integer
+          minimum: 1
+          description: Niveau du joueur sur la plateforme.
+
+    HubLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [fsqToken]
+      properties:
+        fsqToken:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: Le `fsq_token` lu dans l'URL de lancement, transmis tel quel.
+
+    HubLink:
+      type: object
+      required: [player]
+      properties:
+        player:
+          $ref: '#/components/schemas/HubPlayer'
+
+    HubScoreStatus:
+      type: string
+      enum: [SENT, NOT_LINKED, NOT_RANKED, FAILED]
+      description: |
+        - `SENT` : score accepté par le hub, `result` est renseigné.
+        - `NOT_LINKED` : aucun joueur du hub associé (partie lancée hors du hub, ou lien expiré).
+        - `NOT_RANKED` : entraînement ou abandon, rien n'est envoyé.
+        - `FAILED` : le hub a refusé le score ou n'a pas répondu.
+
+    HubScoreResult:
+      type: object
+      description: Copie de `ScoreResponse` dans `contracts/integration-v1.yaml`.
+      required: [accepted, xpGained]
+      properties:
+        accepted:
+          type: boolean
+        xpGained:
+          type: integer
+          minimum: 0
+          description: 0 avec un jeton de bac à sable, ou si le niveau a déjà rapporté de l'XP aujourd'hui.
+
+    HubScore:
+      type: object
+      required: [status, result]
+      properties:
+        status:
+          $ref: '#/components/schemas/HubScoreStatus'
+        result:
+          oneOf:
+            - $ref: '#/components/schemas/HubScoreResult'
+            - type: 'null'
+          description: Réponse du hub si `status` vaut `SENT`, sinon `null`.
 
     LeaderboardEntry:
       type: object
