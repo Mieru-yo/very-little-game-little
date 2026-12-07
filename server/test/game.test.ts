@@ -411,6 +411,26 @@ describe('mode assisté', () => {
   });
 });
 
+describe('compatibilité ancien et nouveau front', () => {
+  it('sert les deux comportements et journalise lequel est demandé', async () => {
+    freezeTime();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const player = await registerPlayer();
+    const legacy = await request(app).post('/sessions').set(bearer(player.accessToken)).send({}).expect(201);
+    expect(legacy.body.session.mode).toBe('NORMAL');
+    await start(player.accessToken, 'TRAINING');
+    await start(player.accessToken, 'ASSISTED');
+    await start(player.accessToken, 'NORMAL');
+
+    const lines = info.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([
+      expect.stringContaining('ancien : mode absent'),
+      expect.stringContaining('ancien : mode TRAINING'),
+      expect.stringContaining('nouveau : mode ASSISTED'),
+    ]);
+  });
+});
+
 describe('durée et classement', () => {
   it('le bilan donne la durée mesurée par le serveur, null en cours', async () => {
     freezeTime();

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { ThemeDTO } from '@fps/shared';
+import type { GameMode, ThemeDTO } from '@fps/shared';
 import { prisma } from '../db.js';
 import { parse } from '../lib/validate.js';
 import { currentUser, requireAuth } from '../middlewares/auth.js';
@@ -15,6 +15,20 @@ const pageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+/**
+ * Migration vers le mode assisté (ADR 0003) : le back sert l'ancien et le nouveau comportement
+ * et journalise qui envoie encore l'ancien, pour savoir quand retirer TRAINING.
+ */
+function logModeCompat(userId: string, requested: unknown, mode: GameMode): void {
+  if (requested === undefined) {
+    console.info(`[compat] POST /sessions ancien : mode absent, NORMAL par défaut (user=${userId})`);
+  } else if (mode === 'TRAINING') {
+    console.info(`[compat] POST /sessions ancien : mode TRAINING (user=${userId})`);
+  } else if (mode === 'ASSISTED') {
+    console.info(`[compat] POST /sessions nouveau : mode ASSISTED (user=${userId})`);
+  }
+}
 
 export const gameRouter = Router();
 
@@ -50,7 +64,9 @@ sessions.get('/', async (req, res) => {
 
 sessions.post('/', async (req, res) => {
   const { mode } = parse(createSchema, req.body ?? {});
-  res.status(201).json(await game.createSession(currentUser(req).sub, mode));
+  const userId = currentUser(req).sub;
+  logModeCompat(userId, (req.body as { mode?: unknown } | undefined)?.mode, mode);
+  res.status(201).json(await game.createSession(userId, mode));
 });
 
 sessions.get('/:id', async (req, res) => {
