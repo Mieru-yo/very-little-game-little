@@ -10,7 +10,7 @@ import * as auth from '../services/auth.js';
 export const REFRESH_COOKIE = 'refresh_token';
 const COOKIE_PATH = '/auth';
 
-const registerSchema = z.object({
+const registerSchema = z.strictObject({
   pseudo: z
     .string()
     .trim()
@@ -21,8 +21,8 @@ const registerSchema = z.object({
   password: z.string().min(8, 'Mot de passe : 8 caractères minimum').max(128),
 });
 
-const loginSchema = z.object({
-  email: z.email('Email invalide'),
+const loginSchema = z.strictObject({
+  email: z.email('Email invalide').max(254),
   password: z.string().min(1).max(128),
 });
 

@@ -1,12 +1,14 @@
-import { sessionDurationMs, type LeaderboardEntry, type QuestionStatDTO } from '@fps/shared';
+import { sessionDurationMs, type LeaderboardEntry, type Page, type QuestionStatDTO } from '@fps/shared';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
+import { paginate } from '../lib/page.js';
 
 /**
  * Meilleure partie NORMAL terminée (gagnée ou perdue) de chaque joueur.
  * Tri : score décroissant, puis durée croissante, puis fin de partie la plus ancienne.
+ * `rank` est le rang global, calculé avant la pagination.
  */
-export async function leaderboard(limit: number): Promise<LeaderboardEntry[]> {
+export async function leaderboard(limit: number, offset: number): Promise<Page<LeaderboardEntry>> {
   const rows = await prisma.$queryRaw<{ pseudo: string; score: number; startedAt: Date; endedAt: Date }[]>`
     SELECT DISTINCT ON (s."userId") u.pseudo, s.score, s."startedAt", s."endedAt"
     FROM "GameSession" s
@@ -14,10 +16,9 @@ export async function leaderboard(limit: number): Promise<LeaderboardEntry[]> {
     WHERE s.mode = 'NORMAL' AND s.status IN ('WON', 'LOST') AND s."endedAt" IS NOT NULL
     ORDER BY s."userId", s.score DESC, s."endedAt" - s."startedAt" ASC, s."endedAt" ASC
   `;
-  return rows
+  const ranked = rows
     .map((r) => ({ ...r, durationMs: sessionDurationMs(r.startedAt, r.endedAt)! }))
     .sort((a, b) => b.score - a.score || a.durationMs - b.durationMs || a.endedAt.getTime() - b.endedAt.getTime())
-    .slice(0, limit)
     .map((r, i) => ({
       rank: i + 1,
       pseudo: r.pseudo,
@@ -25,6 +26,7 @@ export async function leaderboard(limit: number): Promise<LeaderboardEntry[]> {
       durationMs: r.durationMs,
       endedAt: r.endedAt.toISOString(),
     }));
+  return paginate(ranked, limit, offset);
 }
 
 /**

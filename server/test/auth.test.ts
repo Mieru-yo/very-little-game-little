@@ -37,14 +37,19 @@ describe('auth', () => {
       .expect(409);
   });
 
-  it('valide les entrées (400) et le JSON mal formé (400)', async () => {
+  it('valide les entrées (422) et le JSON mal formé (422)', async () => {
     const res = await request(app).post('/auth/register').send({ pseudo: 'x', email: 'pas-un-email', password: '1' });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.details.length).toBeGreaterThanOrEqual(3);
 
     const bad = await request(app).post('/auth/login').set('Content-Type', 'application/json').send('{"email":');
-    expect(bad.status).toBe(400);
+    expect(bad.status).toBe(422);
+
+    const extra = await request(app)
+      .post('/auth/login')
+      .send({ email: 'joueur@test.local', password: 'motdepasse', durationMs: 1 });
+    expect(extra.status).toBe(422);
   });
 
   it('refuse un mauvais mot de passe (401) sans révéler si le compte existe', async () => {
@@ -111,9 +116,20 @@ describe('http', () => {
     expect(res.headers.vary).toMatch(/Origin/);
   });
 
+  it('répond 405 pour une méthode absente du contrat', async () => {
+    const res = await request(app).trace('/health').expect(405);
+    expect(res.headers.allow).toBe('GET');
+  });
+
+  it('un offset trop grand donne une page vide, pas une erreur', async () => {
+    const res = await request(app).get('/themes?offset=9223372036854775808').expect(200);
+    expect(res.body).toMatchObject({ offset: Number.MAX_SAFE_INTEGER, items: [] });
+  });
+
   it('GET /themes renvoie les 6 thèmes dans l’ordre', async () => {
     const res = await request(app).get('/themes').expect(200);
-    expect(res.body.map((t: { slug: string }) => t.slug)).toEqual([
+    expect(res.body).toMatchObject({ limit: 20, offset: 0, total: 6 });
+    expect(res.body.items.map((t: { slug: string }) => t.slug)).toEqual([
       'http',
       'rest',
       'cors',

@@ -3,8 +3,10 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './env.js';
+import { badRequest } from './lib/errors.js';
 import { manifest } from './lib/manifest.js';
 import { errorHandler, notFoundHandler } from './middlewares/errors.js';
+import { rejectUnknownMethod } from './middlewares/methods.js';
 import { authRouter } from './routes/auth.js';
 import { gameRouter } from './routes/game.js';
 import { hubRouter } from './routes/hub.js';
@@ -21,7 +23,10 @@ export function createApp() {
   app.use(express.json({ limit: '32kb' }));
   app.use(cookieParser());
 
-  app.get('/health', (_req, res) => {
+  app.get('/health', (req, res) => {
+    if (Object.keys(req.query).length > 0) {
+      throw badRequest('Requête invalide', [{ path: 'query', message: 'Aucun paramètre accepté' }]);
+    }
     res.set('Cache-Control', 'no-store').json({ status: 'ok' });
   });
 
@@ -35,6 +40,7 @@ export function createApp() {
   app.use('/admin', adminRouter);
   app.use('/stats', statsRouter);
 
+  app.use(rejectUnknownMethod);
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;
