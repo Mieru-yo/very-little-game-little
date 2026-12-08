@@ -476,12 +476,13 @@ export interface components {
           | 'UNAUTHENTICATED'
           | 'FORBIDDEN'
           | 'NOT_FOUND'
+          | 'METHOD_NOT_ALLOWED'
           | 'CONFLICT'
           | 'RATE_LIMITED'
           | 'INTERNAL'
           | 'HUB_UNAVAILABLE';
         message: string;
-        /** @description Présent sur les 400 de validation. Liste `{ path, message }`. */
+        /** @description Présent sur les 422 de validation. Liste `{ path, message }`. */
         details?: {
           /** @example answers */
           path: string;
@@ -516,16 +517,19 @@ export interface components {
       pseudo: string;
       role: components['schemas']['Role'];
     };
+    /**
+     * Format: email
+     * @description Même contrôle que le serveur.
+     */
+    Email: string;
     RegisterRequest: {
       /** @description Lettres (tous alphabets), chiffres, `_` et `-`. Espaces retirés avant contrôle. */
       pseudo: string;
-      /** Format: email */
-      email: string;
+      email: components['schemas']['Email'];
       password: string;
     };
     LoginRequest: {
-      /** Format: email */
-      email: string;
+      email: components['schemas']['Email'];
       password: string;
     };
     AuthResponse: {
@@ -671,7 +675,7 @@ export interface components {
     };
     HubPlayer: components['schemas']['Player'];
     HubLinkRequest: {
-      /** @description Le `fsq_token` lu dans l'URL de lancement, transmis tel quel. */
+      /** @description Le `fsq_token` lu dans l'URL de lancement, un JWT en trois segments, transmis tel quel. */
       fsqToken: string;
     };
     HubLink: {
@@ -1031,7 +1035,11 @@ export interface components {
     QuestionId: components['schemas']['Id'];
     /** @description Taille de la page, de 1 à 100. Défaut 20. */
     PageLimit: number;
-    /** @description Nombre d'éléments à sauter. Défaut 0. */
+    /**
+     * @description Nombre d'éléments à sauter. Défaut 0.
+     *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+     *     La page renvoyée reprend l'offset demandé.
+     */
     PageOffset: number;
   };
   requestBodies: never;
@@ -1205,7 +1213,11 @@ export interface operations {
       query?: {
         /** @description Taille de la page, de 1 à 100. Défaut 20. */
         limit?: components['parameters']['PageLimit'];
-        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        /**
+         * @description Nombre d'éléments à sauter. Défaut 0.
+         *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+         *     La page renvoyée reprend l'offset demandé.
+         */
         offset?: components['parameters']['PageOffset'];
       };
       header?: never;
@@ -1234,7 +1246,11 @@ export interface operations {
       query?: {
         /** @description Taille de la page, de 1 à 100. Défaut 20. */
         limit?: components['parameters']['PageLimit'];
-        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        /**
+         * @description Nombre d'éléments à sauter. Défaut 0.
+         *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+         *     La page renvoyée reprend l'offset demandé.
+         */
         offset?: components['parameters']['PageOffset'];
       };
       header?: never;
@@ -1263,7 +1279,11 @@ export interface operations {
       query?: {
         /** @description Taille de la page, de 1 à 100. Défaut 20. */
         limit?: components['parameters']['PageLimit'];
-        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        /**
+         * @description Nombre d'éléments à sauter. Défaut 0.
+         *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+         *     La page renvoyée reprend l'offset demandé.
+         */
         offset?: components['parameters']['PageOffset'];
       };
       header?: never;
@@ -1505,6 +1525,7 @@ export interface operations {
           'application/json': components['schemas']['ApiError'];
         };
       };
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1542,6 +1563,7 @@ export interface operations {
           'application/json': components['schemas']['ApiError'];
         };
       };
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1579,6 +1601,7 @@ export interface operations {
           'application/json': components['schemas']['ApiError'];
         };
       };
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1624,6 +1647,7 @@ export interface operations {
           'application/json': components['schemas']['ApiError'];
         };
       };
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1714,7 +1738,11 @@ export interface operations {
         includeInactive?: 'true' | 'false';
         /** @description Taille de la page, de 1 à 100. Défaut 20. */
         limit?: components['parameters']['PageLimit'];
-        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        /**
+         * @description Nombre d'éléments à sauter. Défaut 0.
+         *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+         *     La page renvoyée reprend l'offset demandé.
+         */
         offset?: components['parameters']['PageOffset'];
       };
       header?: never;
@@ -1880,7 +1908,11 @@ export interface operations {
       query?: {
         /** @description Taille de la page, de 1 à 100. Défaut 20. */
         limit?: components['parameters']['PageLimit'];
-        /** @description Nombre d'éléments à sauter. Défaut 0. */
+        /**
+         * @description Nombre d'éléments à sauter. Défaut 0.
+         *     Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+         *     La page renvoyée reprend l'offset demandé.
+         */
         offset?: components['parameters']['PageOffset'];
       };
       header?: never;

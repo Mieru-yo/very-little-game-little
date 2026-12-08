@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Pan ! Mauvaise réponse
-  version: 0.4.0
+  version: 0.4.1
   summary: Contrat HTTP de l'API du FPS éducatif.
   description: |
     Le serveur est l'arbitre. Le client affiche l'état renvoyé ici et n'invente ni score,
@@ -19,7 +19,8 @@ info:
     - JSON partout, UTF-8. Corps limité à 32 Ko (au-delà : 413).
     - Les corps de requête ont `additionalProperties: false` : une propriété inconnue est refusée (422), pas ignorée.
     - Les réponses restent ouvertes : un champ ajouté plus tard ne casse pas le client.
-    - Les listes sont des pages `{ items, limit, offset, total }`. `limit` va de 1 à 100 (défaut 20), `offset` part de 0.
+    - Les listes sont des pages `{ items, limit, offset, total }`. `limit` va de 1 à 100 (défaut 20),
+      `offset` part de 0 et ne dépasse pas 9007199254740991.
     - CORS : origine exacte du client, `credentials: true`, `Vary: Origin`.
 
     Authentification : jeton d'accès JWT (HS256, 15 min par défaut) dans
@@ -68,6 +69,7 @@ info:
     | 401 | `UNAUTHENTICATED` | jeton ou refresh absent, invalide ou expiré |
     | 403 | `FORBIDDEN` | rôle insuffisant, partie d'un autre joueur, origine refusée |
     | 404 | `NOT_FOUND` | ressource ou route inconnue |
+    | 405 | `METHOD_NOT_ALLOWED` | route connue, méthode absente du contrat. `Allow` liste les méthodes |
     | 409 | `CONFLICT` | doublon, partie close ou en pause, chrono ou question pas prêts |
     | 413 | `VALIDATION` | corps trop volumineux |
     | 429 | `RATE_LIMITED` | trop d'inscriptions ou de connexions |
@@ -243,6 +245,7 @@ paths:
         Si l'`Origin` est présente, elle doit être celle du client.
       security:
         - refreshCookie: []
+        - {}
       responses:
         '204':
           description: Session de refresh close. Corps vide.
@@ -828,6 +831,8 @@ paths:
                 paused:
                   value:
                     error: { code: CONFLICT, message: La partie est en pause }
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -866,6 +871,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -905,6 +912,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -945,6 +954,8 @@ paths:
                 $ref: '#/components/schemas/ApiError'
               example:
                 error: { code: CONFLICT, message: La partie est terminée }
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -1300,10 +1311,14 @@ components:
       name: offset
       in: query
       required: false
-      description: Nombre d'éléments à sauter. Défaut 0.
+      description: |
+        Nombre d'éléments à sauter. Défaut 0.
+        Maximum 9007199254740991 (plus grand entier exact en JavaScript). Au-delà : 422.
+        La page renvoyée reprend l'offset demandé.
       schema:
         type: integer
         minimum: 0
+        maximum: 9007199254740991
         default: 0
 
   headers:
@@ -1826,6 +1841,7 @@ components:
                 - UNAUTHENTICATED
                 - FORBIDDEN
                 - NOT_FOUND
+                - METHOD_NOT_ALLOWED
                 - CONFLICT
                 - RATE_LIMITED
                 - INTERNAL
@@ -1833,7 +1849,7 @@ components:
             message:
               type: string
             details:
-              description: Présent sur les 400 de validation. Liste `{ path, message }`.
+              description: Présent sur les 422 de validation. Liste `{ path, message }`.
               type: array
               items:
                 type: object
@@ -1889,6 +1905,13 @@ components:
         role:
           $ref: '#/components/schemas/Role'
 
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+      pattern: '^(?:[A-Za-z0-9_''+\-]+\.)*[A-Za-z0-9_''+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$'
+      description: Même contrôle que le serveur.
+
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -1901,9 +1924,7 @@ components:
           pattern: '^[\p{L}\p{N}_-]+$'
           description: Lettres (tous alphabets), chiffres, `_` et `-`. Espaces retirés avant contrôle.
         email:
-          type: string
-          format: email
-          maxLength: 254
+          $ref: '#/components/schemas/Email'
         password:
           type: string
           minLength: 8
@@ -1915,8 +1936,7 @@ components:
       required: [email, password]
       properties:
         email:
-          type: string
-          format: email
+          $ref: '#/components/schemas/Email'
         password:
           type: string
           minLength: 1
@@ -2251,7 +2271,8 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
-          description: Le `fsq_token` lu dans l'URL de lancement, transmis tel quel.
+          pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$'
+          description: Le `fsq_token` lu dans l'URL de lancement, un JWT en trois segments, transmis tel quel.
 
     HubLink:
       type: object
@@ -2389,6 +2410,7 @@ components:
         offset:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
         total:
           type: integer
           minimum: 0
