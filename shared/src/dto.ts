@@ -271,6 +271,7 @@ export interface ApiError {
       | 'UNAUTHENTICATED'
       | 'FORBIDDEN'
       | 'NOT_FOUND'
+      | 'METHOD_NOT_ALLOWED'
       | 'CONFLICT'
       | 'RATE_LIMITED'
       | 'INTERNAL'
