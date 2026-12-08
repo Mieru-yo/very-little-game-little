@@ -44,11 +44,13 @@ export default defineConfig({
       },
     },
     {
-      command: `npm run dev -w client -- --port ${E2E.clientPort} --strictPort`,
+      // Le bundle servi par `vite preview`, comme en production : la CSP du build s'applique
+      // (elle est coupée en `vite dev`), avec l'API configurée au build.
+      command: `npm run build -w client && npm run preview -w client -- --port ${E2E.clientPort} --strictPort`,
       cwd: '..',
       url: CLIENT_URL,
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 180_000,
       env: { VITE_API_URL: API_URL },
     },
   ],

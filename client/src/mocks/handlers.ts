@@ -63,7 +63,9 @@ const WITH_BODY: Accepts = { body: true };
 /** Comme le serveur (#39) : pas de corps, ou un objet JSON vide `{}`. La liste blanche porte sur les propriétés. */
 function isEmptyBody(request: Request, text: string): boolean {
   if (text === '') return true;
-  if (!request.headers.get('content-type')?.includes('json')) return false;
+  // Comme `req.is('json')` d'Express : le type avant `;`, sans casse, exactement application/json.
+  const type = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/json') return false;
   try {
     const parsed: unknown = JSON.parse(text);
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && Object.keys(parsed).length === 0;
@@ -78,8 +80,11 @@ function isEmptyBody(request: Request, text: string): boolean {
  */
 async function undeclared(request: Request, accepts: Accepts): Promise<Response | null> {
   const details: { path: string; message: string }[] = [];
-  for (const key of new Set(new URL(request.url).searchParams.keys())) {
+  const query = new URL(request.url).searchParams;
+  for (const key of new Set(query.keys())) {
     if (!accepts.query?.includes(key)) details.push({ path: key, message: 'Paramètre non déclaré' });
+    // Tous les paramètres du contrat sont scalaires : Express en ferait un tableau, que Zod refuse.
+    else if (query.getAll(key).length > 1) details.push({ path: key, message: 'Une seule valeur attendue' });
   }
   if (!accepts.body && !isEmptyBody(request, await request.clone().text())) {
     details.push({ path: 'body', message: 'Aucun corps accepté' });
