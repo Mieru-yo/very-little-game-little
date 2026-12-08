@@ -42,7 +42,8 @@ est un changement front : `client/` n'est pas modifié ici.
 
 Une seule origine : `CLIENT_ORIGIN` (défaut `http://localhost:43123`).
 `credentials: true`. Pas de `*`. Une autre valeur d'`Origin` n'obtient pas
-`Access-Control-Allow-Origin`. Le pré-vol est mis en cache 600 secondes.
+`Access-Control-Allow-Origin`. `Vary: Origin` est posé quand même, pour qu'un cache
+ne resserve pas cette réponse au client. Le pré-vol est mis en cache 600 secondes.
 `POST /auth/refresh` et `POST /auth/logout` refusent en plus une `Origin` présente
 qui n'est pas celle du client (403 `FORBIDDEN`).
 
@@ -50,8 +51,8 @@ qui n'est pas celle du client (403 `FORBIDDEN`).
 
 Le corps et la query passent par Zod (`strictObject` : une propriété inconnue est un 422
 `VALIDATION`, pas un champ ignoré). Le propriétaire est le `sub` du jeton d'accès.
-Une partie dont `userId` ne correspond pas répond 403. Une partie inconnue répond 404,
-pour ne pas confirmer un identifiant.
+Une partie d'un autre joueur répond 403, une partie inconnue répond 404, comme le contrat.
+Le 403 confirme que l'identifiant existe.
 
 | Route | Accès | Corps accepté | Propriétaire |
 | --- | --- | --- | --- |

@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { limitQuery, offsetQuery, paginate } from '../lib/page.js';
-import { parse, parseNothing } from '../lib/validate.js';
+import { parse, parseNoBody, parseNothing } from '../lib/validate.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import * as admin from '../services/admin.js';
 import { questionStats } from '../services/leaderboard.js';
@@ -61,14 +61,14 @@ export const adminRouter = Router();
 adminRouter.use(adminOnly);
 
 adminRouter.get('/questions', async (req, res) => {
-  parseNothing(req.body);
+  parseNoBody(req);
   const { limit, offset, ...filter } = parse(listQuery, req.query);
   res.json(paginate(await admin.listQuestions(filter), limit, offset));
 });
 
 adminRouter.get('/questions/:id', async (req, res) => {
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await admin.getQuestion(parse(idParam, req.params).id));
 });
 
@@ -85,7 +85,7 @@ adminRouter.put('/questions/:id', async (req, res) => {
 
 adminRouter.delete('/questions/:id', async (req, res) => {
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   await admin.deactivateQuestion(parse(idParam, req.params).id);
   res.status(204).end();
 });
@@ -97,7 +97,7 @@ statsRouter.use(adminOnly);
 const pageQuery = z.strictObject({ limit: limitQuery, offset: offsetQuery });
 
 statsRouter.get('/questions', async (req, res) => {
-  parseNothing(req.body);
+  parseNoBody(req);
   const { limit, offset } = parse(pageQuery, req.query);
   res.json(paginate(await questionStats(), limit, offset));
 });

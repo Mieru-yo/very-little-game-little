@@ -4,7 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './env.js';
 import { manifest } from './lib/manifest.js';
-import { parseNothing } from './lib/validate.js';
+import { parseNoBody, parseNothing } from './lib/validate.js';
 import { errorHandler, notFoundHandler } from './middlewares/errors.js';
 import { rejectUnknownMethod } from './middlewares/methods.js';
 import { authRouter } from './routes/auth.js';
@@ -35,8 +35,13 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
+  // Vary avant cors : une origine refusée sort de cors sans en-tête, et /themes est mis en cache.
+  app.use((_req, res, next) => {
+    res.vary('Origin');
+    next();
+  });
   // Origine exacte + credentials : le joker « * » est interdit avec les cookies.
-  // Une autre origine n'obtient pas Access-Control-Allow-Origin. `cors` ajoute Vary: Origin.
+  // Une autre origine n'obtient pas Access-Control-Allow-Origin.
   app.use(
     cors({
       origin(requestOrigin, callback) {
@@ -55,13 +60,13 @@ export function createApp() {
 
   app.get('/health', (req, res) => {
     parseNothing(req.query);
-    parseNothing(req.body);
+    parseNoBody(req);
     res.set('Cache-Control', 'no-store').json({ status: 'ok' });
   });
 
   app.get('/fsq-manifest.json', (req, res) => {
     parseNothing(req.query);
-    parseNothing(req.body);
+    parseNoBody(req);
     res.set('Cache-Control', 'no-cache').json(manifest);
   });
 

@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { z } from 'zod';
 import { badRequest } from './errors.js';
 
@@ -19,4 +20,18 @@ const nothing = z.strictObject({});
  */
 export function parseNothing(data: unknown): void {
   parse(nothing, data === undefined ? {} : data);
+}
+
+/**
+ * Route sans corps déclaré. `express.json` ignore tout ce qui n'est pas du JSON :
+ * un `Content-Length` non nul dans un autre type est quand même un corps, et il est refusé.
+ */
+export function parseNoBody(req: Request): void {
+  const length = req.get('content-length');
+  const sized = length !== undefined && length.trim() !== '0';
+  const chunked = req.get('transfer-encoding')?.toLowerCase().includes('chunked') ?? false;
+  if (!req.is('json') && (sized || chunked)) {
+    throw badRequest('Requête invalide', [{ path: 'body', message: 'Aucun corps accepté' }]);
+  }
+  parseNothing(req.body);
 }

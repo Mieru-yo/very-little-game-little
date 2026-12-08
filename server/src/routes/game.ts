@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { GameMode, ThemeDTO } from '@fps/shared';
 import { prisma } from '../db.js';
-import { parse, parseNothing } from '../lib/validate.js';
+import { parse, parseNoBody, parseNothing } from '../lib/validate.js';
 import { currentUser, requireAuth } from '../middlewares/auth.js';
 import * as game from '../services/game.js';
 import { limitQuery, offsetQuery, paginate } from '../lib/page.js';
@@ -32,7 +32,7 @@ function logModeCompat(userId: string, requested: unknown, mode: GameMode): void
 export const gameRouter = Router();
 
 gameRouter.get('/themes', async (req, res) => {
-  parseNothing(req.body);
+  parseNoBody(req);
   const { limit, offset } = parse(pageQuery, req.query);
   const themes = await prisma.theme.findMany({ orderBy: { order: 'asc' } });
   const body: ThemeDTO[] = themes.map((t) => ({
@@ -47,7 +47,7 @@ gameRouter.get('/themes', async (req, res) => {
 });
 
 gameRouter.get('/leaderboard', async (req, res) => {
-  parseNothing(req.body);
+  parseNoBody(req);
   const { limit, offset } = parse(pageQuery, req.query);
   res.set('Cache-Control', 'no-cache').json(await leaderboard(limit, offset));
 });
@@ -60,7 +60,7 @@ sessions.use(requireAuth, (_req, res, next) => {
 });
 
 sessions.get('/', async (req, res) => {
-  parseNothing(req.body);
+  parseNoBody(req);
   const { limit, offset } = parse(pageQuery, req.query);
   res.json(await game.listSessions(currentUser(req).sub, limit, offset));
 });
@@ -77,14 +77,14 @@ sessions.post('/', async (req, res) => {
 sessions.get('/:id', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.getSession(currentUser(req).sub, id));
 });
 
 sessions.get('/:id/summary', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.getSummary(currentUser(req).sub, id));
 });
 
@@ -98,28 +98,28 @@ sessions.post('/:id/shots', async (req, res) => {
 sessions.post('/:id/timeout', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.timeout(currentUser(req).sub, id));
 });
 
 sessions.post('/:id/pause', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.pauseSession(currentUser(req).sub, id));
 });
 
 sessions.post('/:id/resume', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.resumeSession(currentUser(req).sub, id));
 });
 
 sessions.post('/:id/end', async (req, res) => {
   const { id } = parse(idParam, req.params);
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   res.json(await game.endSession(currentUser(req).sub, id));
 });
 

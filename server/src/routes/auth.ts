@@ -2,7 +2,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import type { AuthResponse } from '@fps/shared';
 import { env } from '../env.js';
-import { parse, parseNothing } from '../lib/validate.js';
+import { parse, parseNoBody, parseNothing } from '../lib/validate.js';
 import { limitRequests } from '../middlewares/limit.js';
 import { requireTrustedOrigin } from '../middlewares/origin.js';
 import * as auth from '../services/auth.js';
@@ -58,7 +58,7 @@ authRouter.post('/login', limiter, async (req, res) => {
 
 authRouter.post('/refresh', requireTrustedOrigin, async (req, res) => {
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   try {
     sendTokens(res, 200, await auth.refresh(req.cookies?.[REFRESH_COOKIE]));
   } catch (err) {
@@ -69,7 +69,7 @@ authRouter.post('/refresh', requireTrustedOrigin, async (req, res) => {
 
 authRouter.post('/logout', requireTrustedOrigin, async (req, res) => {
   parseNothing(req.query);
-  parseNothing(req.body);
+  parseNoBody(req);
   await auth.logout(req.cookies?.[REFRESH_COOKIE]);
   res.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
   res.status(204).end();

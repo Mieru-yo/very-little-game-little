@@ -25,6 +25,8 @@ describe('durcissement', () => {
     const evil = await request(app).get('/health').set('Origin', 'https://evil.example').expect(200);
     expect(evil.headers['access-control-allow-origin']).toBeUndefined();
     expect(evil.headers['access-control-allow-credentials']).toBeUndefined();
+    expect(evil.headers.vary).toContain('Origin');
+    expect(res.headers.vary).toContain('Origin');
   });
 
   it('une erreur interne ne renvoie ni la pile ni le message d’origine', () => {
@@ -42,6 +44,7 @@ describe('durcissement', () => {
   it('refuse un corps ou une query hors liste blanche (422)', async () => {
     await request(app).get('/themes').query({ role: 'ADMIN' }).expect(422);
     await request(app).post('/auth/logout').send({ role: 'ADMIN' }).expect(422);
+    await request(app).post('/auth/logout').type('text').send('role').expect(422);
 
     const player = await registerPlayer();
     const extra = await request(app)
