@@ -38,9 +38,14 @@ trap cleanup EXIT
 
 (cd server && npx prisma migrate deploy && npx tsx prisma/seed.ts)
 
+# Versions épinglées : le job deviendra exigé, une mise à jour ne doit pas le faire rougir seule.
+# 5.15 exige Node 24. La CI est sur Node 22.
+PRISM_VERSION=5.14.2
+SCHEMATHESIS_VERSION=4.35.2
+
 # Le premier appel télécharge Prism : il doit finir avant le lancement en arrière-plan.
-npx --yes @stoplight/prism-cli --version >/dev/null
-npx --yes @stoplight/prism-cli mock contracts/integration-v1.yaml --port 4010 --host 127.0.0.1 >"$prism_log" 2>&1 &
+npx --yes "@stoplight/prism-cli@${PRISM_VERSION}" --version >/dev/null
+npx --yes "@stoplight/prism-cli@${PRISM_VERSION}" mock contracts/integration-v1.yaml --port 4010 --host 127.0.0.1 >"$prism_log" 2>&1 &
 prism_pid=$!
 
 (cd server && npx tsx src/index.ts >"$api_log" 2>&1) &
@@ -71,7 +76,7 @@ body=$(curl -sS -X POST "http://127.0.0.1:${API_PORT}/auth/register" \
   -d "{\"pseudo\":\"st_${stamp}\",\"email\":\"st_${stamp}@ci.local\",\"password\":\"motdepasse-solide\"}")
 token=$(node -e 'const b=JSON.parse(process.argv[1]); if(!b.accessToken){console.error(process.argv[1]); process.exit(1)} process.stdout.write(b.accessToken)' "$body")
 
-if ! uvx --from schemathesis schemathesis run contracts/openapi.yaml \
+if ! uvx --from "schemathesis==${SCHEMATHESIS_VERSION}" schemathesis run contracts/openapi.yaml \
   --url "http://127.0.0.1:${API_PORT}" \
   --checks all \
   --workers 1 \

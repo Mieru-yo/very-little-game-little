@@ -119,11 +119,17 @@ describe('http', () => {
   it('répond 405 pour une méthode absente du contrat', async () => {
     const res = await request(app).trace('/health').expect(405);
     expect(res.headers.allow).toBe('GET');
+    expect(res.body.error.code).toBe('METHOD_NOT_ALLOWED');
   });
 
-  it('un offset trop grand donne une page vide, pas une erreur', async () => {
-    const res = await request(app).get('/themes?offset=9223372036854775808').expect(200);
-    expect(res.body).toMatchObject({ offset: Number.MAX_SAFE_INTEGER, items: [] });
+  it('refuse une query sur /health, comme le contrat', async () => {
+    const res = await request(app).get('/health?ts=1').expect(422);
+    expect(res.body.error.code).toBe('VALIDATION');
+  });
+
+  it('refuse un offset au-delà du maximum du contrat', async () => {
+    const res = await request(app).get('/themes?offset=9223372036854775808').expect(422);
+    expect(res.body.error.code).toBe('VALIDATION');
   });
 
   it('GET /themes renvoie les 6 thèmes dans l’ordre', async () => {
