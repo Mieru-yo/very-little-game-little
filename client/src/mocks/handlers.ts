@@ -60,6 +60,18 @@ type Accepts = { query?: readonly string[]; body?: boolean };
 const PAGE = ['limit', 'offset'] as const;
 const WITH_BODY: Accepts = { body: true };
 
+/** Comme le serveur (#39) : pas de corps, ou un objet JSON vide `{}`. La liste blanche porte sur les propriétés. */
+function isEmptyBody(request: Request, text: string): boolean {
+  if (text === '') return true;
+  if (!request.headers.get('content-type')?.includes('json')) return false;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && Object.keys(parsed).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Contrat (#38) : une propriété de query non déclarée, ou un corps envoyé à une route qui
  * n'en déclare pas, répond 422 — comme le serveur.
@@ -69,7 +81,7 @@ async function undeclared(request: Request, accepts: Accepts): Promise<Response 
   for (const key of new Set(new URL(request.url).searchParams.keys())) {
     if (!accepts.query?.includes(key)) details.push({ path: key, message: 'Paramètre non déclaré' });
   }
-  if (!accepts.body && (await request.clone().text()) !== '') {
+  if (!accepts.body && !isEmptyBody(request, await request.clone().text())) {
     details.push({ path: 'body', message: 'Aucun corps accepté' });
   }
   return details.length ? errorResponse(422, 'VALIDATION', 'Requête invalide', details) : null;
