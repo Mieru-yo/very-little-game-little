@@ -132,6 +132,11 @@ describe('http', () => {
     expect(res.body.error.code).toBe('VALIDATION');
   });
 
+  it('refuse un offset vide ou en notation scientifique', async () => {
+    await request(app).get('/themes').query({ offset: '' }).expect(422);
+    await request(app).get('/themes').query({ offset: '1e3' }).expect(422);
+  });
+
   it('GET /themes renvoie les 6 thèmes dans l’ordre', async () => {
     const res = await request(app).get('/themes').expect(200);
     expect(res.body).toMatchObject({ limit: 20, offset: 0, total: 6 });
