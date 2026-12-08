@@ -1,12 +1,12 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { limitQuery, offsetQuery, paginate } from '../lib/page.js';
-import { parse } from '../lib/validate.js';
+import { parse, parseNoBody, parseNothing } from '../lib/validate.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import * as admin from '../services/admin.js';
 import { questionStats } from '../services/leaderboard.js';
 
-const idParam = z.object({ id: z.string().min(1).max(64) });
+const idParam = z.strictObject({ id: z.string().min(1).max(64) });
 
 const answerSchema = z.strictObject({
   id: z.string().min(1).max(64).optional(),
@@ -61,24 +61,31 @@ export const adminRouter = Router();
 adminRouter.use(adminOnly);
 
 adminRouter.get('/questions', async (req, res) => {
+  parseNoBody(req);
   const { limit, offset, ...filter } = parse(listQuery, req.query);
   res.json(paginate(await admin.listQuestions(filter), limit, offset));
 });
 
 adminRouter.get('/questions/:id', async (req, res) => {
+  parseNothing(req.query);
+  parseNoBody(req);
   res.json(await admin.getQuestion(parse(idParam, req.params).id));
 });
 
 adminRouter.post('/questions', async (req, res) => {
+  parseNothing(req.query);
   res.status(201).json(await admin.createQuestion(parse(questionSchema, req.body)));
 });
 
 adminRouter.put('/questions/:id', async (req, res) => {
+  parseNothing(req.query);
   const { id } = parse(idParam, req.params);
   res.json(await admin.updateQuestion(id, parse(questionSchema, req.body)));
 });
 
 adminRouter.delete('/questions/:id', async (req, res) => {
+  parseNothing(req.query);
+  parseNoBody(req);
   await admin.deactivateQuestion(parse(idParam, req.params).id);
   res.status(204).end();
 });
@@ -90,6 +97,7 @@ statsRouter.use(adminOnly);
 const pageQuery = z.strictObject({ limit: limitQuery, offset: offsetQuery });
 
 statsRouter.get('/questions', async (req, res) => {
+  parseNoBody(req);
   const { limit, offset } = parse(pageQuery, req.query);
   res.json(paginate(await questionStats(), limit, offset));
 });
