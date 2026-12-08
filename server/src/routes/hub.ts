@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { parse } from '../lib/validate.js';
+import { parse, parseNothing } from '../lib/validate.js';
 import { currentUser, requireAuth } from '../middlewares/auth.js';
 import * as hub from '../services/hub.js';
 
@@ -19,10 +19,13 @@ hubRouter.use(requireAuth, (_req, res, next) => {
 });
 
 hubRouter.post('/link', async (req, res) => {
+  parseNothing(req.query);
   const { fsqToken } = parse(linkSchema, req.body);
   res.json(await hub.linkHubPlayer(currentUser(req).sub, fsqToken));
 });
 
 hubRouter.get('/me', async (req, res) => {
+  parseNothing(req.query);
+  parseNothing(req.body);
   res.json(await hub.getHubPlayer(currentUser(req).sub));
 });

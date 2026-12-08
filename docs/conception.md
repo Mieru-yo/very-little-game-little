@@ -216,6 +216,7 @@ Format unique `ApiError` (`{ error: { code, message, details? } }`), géré par 
 | 500 | `INTERNAL` | message générique, détail dans les logs uniquement |
 
 CORS limité à `CLIENT_ORIGIN` (origine exacte), `credentials: true`, `Vary: Origin`. En-têtes de sécurité via `helmet`.
+La surface (routes, secrets, limites) est dans [`docs/securite.md`](securite.md).
 Cache : `/themes` en `public, max-age=300`, `/leaderboard` en `no-cache`, parties, auth et back-office en `no-store`.
 
 ---

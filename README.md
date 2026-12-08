@@ -76,7 +76,7 @@ ACCESS=$(curl -s -H 'Content-Type: application/json' \
   localhost:43124/auth/register | jq -r .accessToken)
 curl -s -H "Authorization: Bearer $ACCESS" -H 'Content-Type: application/json' \
   -d "{\"fsqToken\":\"$TOKEN\"}" localhost:43124/hub/link                       # "pseudo": "sandbox"
-npm run build:client && grep -rE "fsq_[A-Za-z0-9_-]{30,}" client/src client/dist # aucune sortie
+npm run build:client && bash scripts/check-bundle-key.sh # aucune clé fsq_ dans le bundle
 ```
 
 Si `/hub/link` répond 502 `HUB_UNAVAILABLE`, le hub est injoignable : vérifie `FSQ_HUB_URL`, puis redémarre l’API.
@@ -152,7 +152,7 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 - **Bout en bout** (`e2e/`, Playwright) : inscription et reprise de session, tirs rapides, pénalités, pause,
   entraînement, abandon, back-office. Première fois : `npx playwright install chromium` dans `e2e/`.
 - **CI** (`.github/workflows/ci.yml`) : à chaque pull request et sur `main`, formatage, types, tests API,
-  build du client, tests de bout en bout, et tests de contrat (Schemathesis contre le back réel,
+  build du client, absence de clé `fsq_` dans le bundle, tests de bout en bout, et tests de contrat (Schemathesis contre le back réel,
   hub simulé par Prism). Chaque job a son PostgreSQL 16. Le job de contrat n'est pas encore exigé
   pour fusionner : on l'ajoute au ruleset une fois qu'il est vert sur GitHub.
 

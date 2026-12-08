@@ -12,6 +12,7 @@ Les règles de jeu, le modèle et le détail des routes sont dans
 | --- | --- |
 | Démarrer le projet | [`README.md`](README.md) |
 | Règles, modèle, parcours d'une partie | [`docs/conception.md`](docs/conception.md) |
+| Surface, secrets, limites | [`docs/securite.md`](docs/securite.md) |
 | Promesse entre le front et le back | [`contracts/openapi.yaml`](contracts/openapi.yaml) |
 | Promesse avec le hub Full-Stack Quest | [`contracts/integration-v1.yaml`](contracts/integration-v1.yaml) |
 | Formes publiques et formules de score | `shared/src/dto.ts`, `shared/src/rules.ts` |

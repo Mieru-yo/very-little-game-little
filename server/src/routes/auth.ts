@@ -1,9 +1,9 @@
 import { Router, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { AuthResponse } from '@fps/shared';
 import { env } from '../env.js';
-import { parse } from '../lib/validate.js';
+import { parse, parseNothing } from '../lib/validate.js';
+import { limitRequests } from '../middlewares/limit.js';
 import { requireTrustedOrigin } from '../middlewares/origin.js';
 import * as auth from '../services/auth.js';
 
@@ -39,30 +39,26 @@ function sendTokens(res: Response, status: number, issued: auth.IssuedTokens): v
   res.status(status).json(body);
 }
 
-const limiter = rateLimit({
-  windowMs: 15 * 60_000,
-  limit: 50,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  skip: () => env.NODE_ENV === 'test',
-  handler: (_req, res) => {
-    res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Trop de tentatives, réessaie plus tard' } });
-  },
-});
+/** Inscriptions et connexions : 50 tentatives par 15 minutes. */
+const limiter = limitRequests(15 * 60_000, 50, 'Trop de tentatives, réessaie plus tard');
 
 export const authRouter = Router();
 
 authRouter.post('/register', limiter, async (req, res) => {
+  parseNothing(req.query);
   const input = parse(registerSchema, req.body);
   sendTokens(res, 201, await auth.register(input));
 });
 
 authRouter.post('/login', limiter, async (req, res) => {
+  parseNothing(req.query);
   const input = parse(loginSchema, req.body);
   sendTokens(res, 200, await auth.login(input));
 });
 
 authRouter.post('/refresh', requireTrustedOrigin, async (req, res) => {
+  parseNothing(req.query);
+  parseNothing(req.body);
   try {
     sendTokens(res, 200, await auth.refresh(req.cookies?.[REFRESH_COOKIE]));
   } catch (err) {
@@ -72,6 +68,8 @@ authRouter.post('/refresh', requireTrustedOrigin, async (req, res) => {
 });
 
 authRouter.post('/logout', requireTrustedOrigin, async (req, res) => {
+  parseNothing(req.query);
+  parseNothing(req.body);
   await auth.logout(req.cookies?.[REFRESH_COOKIE]);
   res.clearCookie(REFRESH_COOKIE, { path: COOKIE_PATH });
   res.status(204).end();
