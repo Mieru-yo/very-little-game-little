@@ -4,7 +4,12 @@ import { parse } from '../lib/validate.js';
 import { currentUser, requireAuth } from '../middlewares/auth.js';
 import * as hub from '../services/hub.js';
 
-const linkSchema = z.strictObject({ fsqToken: z.string().min(1).max(4096) });
+const linkSchema = z.strictObject({
+  fsqToken: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/, 'Jeton du hub illisible')
+    .max(4096),
+});
 
 export const hubRouter = Router();
 

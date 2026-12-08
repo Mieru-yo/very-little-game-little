@@ -15,7 +15,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     httpError =
       err.type === 'entity.too.large'
         ? new HttpError(413, 'VALIDATION', 'Corps de requête trop volumineux')
-        : new HttpError(400, 'VALIDATION', 'Corps JSON invalide');
+        : new HttpError(422, 'VALIDATION', 'Corps JSON invalide');
   } else {
     console.error(err);
     httpError = new HttpError(500, 'INTERNAL', 'Erreur interne');

@@ -35,17 +35,17 @@ describe('back-office', () => {
   });
 
   it('liste les questions avec isCorrect pour l’admin', async () => {
-    const res = await request(app).get('/admin/questions').set(bearer(adminToken)).expect(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(71);
-    expect(res.body[0].answers[0]).toHaveProperty('isCorrect');
+    const res = await request(app).get('/admin/questions?limit=100').set(bearer(adminToken)).expect(200);
+    expect(res.body.total).toBeGreaterThanOrEqual(71);
+    expect(res.body.items[0].answers[0]).toHaveProperty('isCorrect');
   });
 
   it('exige exactement une bonne réponse et au moins trois réponses', async () => {
     const twoCorrect = input();
     twoCorrect.answers[1]!.isCorrect = true;
-    await request(app).post('/admin/questions').set(bearer(adminToken)).send(twoCorrect).expect(400);
+    await request(app).post('/admin/questions').set(bearer(adminToken)).send(twoCorrect).expect(422);
     const tooFew = { ...input(), answers: input().answers.slice(0, 2) };
-    await request(app).post('/admin/questions').set(bearer(adminToken)).send(tooFew).expect(400);
+    await request(app).post('/admin/questions').set(bearer(adminToken)).send(tooFew).expect(422);
   });
 
   it('crée, modifie (réponses gardées par id) et désactive une question', async () => {
@@ -72,15 +72,18 @@ describe('back-office', () => {
     await request(app).delete(`/admin/questions/${q.id}`).set(bearer(adminToken)).expect(204);
     const after = await request(app).get(`/admin/questions/${q.id}`).set(bearer(adminToken)).expect(200);
     expect(after.body.isActive).toBe(false);
-    const active = await request(app).get('/admin/questions?includeInactive=false').set(bearer(adminToken)).expect(200);
-    expect(active.body.find((x: { id: string }) => x.id === q.id)).toBeUndefined();
+    const active = await request(app)
+      .get('/admin/questions?includeInactive=false&limit=100')
+      .set(bearer(adminToken))
+      .expect(200);
+    expect(active.body.items.find((x: { id: string }) => x.id === q.id)).toBeUndefined();
     await request(app).delete('/admin/questions/inconnue').set(bearer(adminToken)).expect(404);
   });
 
   it('GET /stats/questions renvoie une ligne par question', async () => {
-    const res = await request(app).get('/stats/questions').set(bearer(adminToken)).expect(200);
-    expect(res.body.length).toBeGreaterThanOrEqual(71);
-    expect(res.body[0]).toEqual(
+    const res = await request(app).get('/stats/questions?limit=100').set(bearer(adminToken)).expect(200);
+    expect(res.body.total).toBeGreaterThanOrEqual(71);
+    expect(res.body.items[0]).toEqual(
       expect.objectContaining({ questionId: expect.any(String), attempts: expect.any(Number) }),
     );
   });

@@ -105,6 +105,16 @@ describe('création de partie', () => {
     time.advance(0);
   });
 
+  it('refuse une durée envoyée par le client', async () => {
+    const player = await registerPlayer();
+    const res = await request(app)
+      .post('/sessions')
+      .set(bearer(player.accessToken))
+      .send({ mode: 'NORMAL', durationMs: 1000 })
+      .expect(422);
+    expect(res.body.error.code).toBe('VALIDATION');
+  });
+
   it('abandonne la partie précédente en cours', async () => {
     freezeTime();
     const player = await registerPlayer();
@@ -134,9 +144,9 @@ describe('tirs', () => {
     expect(first).toMatchObject({ outcome: 'ELIMINATED_WRONG', questionClosed: false, reveal: null });
     expect(first.question!.eliminatedAnswerIds).toEqual([wrong[0]]);
 
-    // Déjà éliminée : 400 ; réponse d'une autre question : 400.
-    await shot(player.accessToken, session.id, wrong[0]!, 400);
-    await shot(player.accessToken, session.id, 'inconnue', 400);
+    // Déjà éliminée : 422 ; réponse d'une autre question : 422.
+    await shot(player.accessToken, session.id, wrong[0]!, 422);
+    await shot(player.accessToken, session.id, 'inconnue', 422);
 
     await shot(player.accessToken, session.id, wrong[1]!);
     const last = await shot(player.accessToken, session.id, wrong[2]!);
@@ -304,7 +314,8 @@ describe('fin de partie', () => {
     await shot(player.accessToken, session.id, question.answers[0]!.id, 409);
 
     const board = await request(app).get('/leaderboard').expect(200);
-    expect(board.body).toContainEqual(expect.objectContaining({ pseudo: player.user.pseudo, score: 150 }));
+    expect(board.body).toMatchObject({ limit: 20, offset: 0 });
+    expect(board.body.items).toContainEqual(expect.objectContaining({ pseudo: player.user.pseudo, score: 150 }));
 
     const summary = await request(app)
       .get(`/sessions/${session.id}/summary`)
@@ -342,7 +353,7 @@ describe('fin de partie', () => {
 
     await request(app).post(`/sessions/${session.id}/end`).set(bearer(player.accessToken)).expect(200);
     const board = await request(app).get('/leaderboard').expect(200);
-    expect(board.body.find((e: { pseudo: string }) => e.pseudo === player.user.pseudo)).toBeUndefined();
+    expect(board.body.items.find((e: { pseudo: string }) => e.pseudo === player.user.pseudo)).toBeUndefined();
   });
 
   it('abandon : statut ABANDONED, puis 409 sur une partie close', async () => {
@@ -436,8 +447,8 @@ describe('mode assisté', () => {
     const { session, question } = await start(player.accessToken, 'ASSISTED');
     const { questionId } = await prisma.sessionQuestion.findUniqueOrThrow({ where: { id: question.id } });
     const statOf = async () => {
-      const res = await request(app).get('/stats/questions').set(bearer(adminToken)).expect(200);
-      return (res.body as QuestionStatDTO[]).find((q) => q.questionId === questionId)!;
+      const res = await request(app).get('/stats/questions?limit=100').set(bearer(adminToken)).expect(200);
+      return (res.body.items as QuestionStatDTO[]).find((q) => q.questionId === questionId)!;
     };
     const before = await statOf();
 
@@ -490,7 +501,7 @@ describe('durée et classement', () => {
     await loseGame(fast.accessToken, 100, slowEnd + 60_000);
 
     const board = await request(app).get('/leaderboard?limit=100').expect(200);
-    const entries = board.body as LeaderboardEntry[];
+    const entries = (board.body as Page<LeaderboardEntry>).items;
     const rankOf = (pseudo: string) => entries.find((e) => e.pseudo === pseudo)!;
     const a = rankOf(fast.user.pseudo);
     const b = rankOf(slow.user.pseudo);
@@ -525,7 +536,7 @@ describe('historique', () => {
   it('refuse un appel sans compte et une pagination hors bornes', async () => {
     const player = await registerPlayer();
     await request(app).get('/sessions').expect(401);
-    const res = await request(app).get('/sessions?limit=0').set(bearer(player.accessToken)).expect(400);
+    const res = await request(app).get('/sessions?limit=0').set(bearer(player.accessToken)).expect(422);
     expect(res.body.error.code).toBe('VALIDATION');
   });
 });

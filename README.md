@@ -123,9 +123,9 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 - **Types générés** : `npm run generate:api` produit `client/src/api/schema.d.ts` (depuis `openapi.yaml`) et
   `client/src/api/hub-schema.d.ts` (depuis `integration-v1.yaml`) ; ne pas les modifier à la main. Tout le front
   utilise ces types pour les données d’API (`shared` ne sert plus qu’aux règles de jeu).
-- **v0.2 et serveur actuel** : le contrat pagine les listes et répond 422 aux erreurs de validation ; les maquettes
-  suivent le contrat. En attendant que le serveur l’implémente, `client/src/api/endpoints.ts` accepte aussi l’ancien
-  format (tableaux simples, 400) : une seule fonction, `asPage`, à retirer ensuite.
+- **Listes et validation** : le serveur pagine (`{ items, limit, offset, total }`) et répond 422, comme le contrat.
+  `client/src/api/endpoints.ts` accepte encore l’ancien format (tableaux simples) via `asPage`, le temps de retirer
+  cette compatibilité.
 - **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan viennent du contrat (v0.3), comme
   tous les autres types du front.
 - **Flag `VITE_FLAG_DURATION_ASSISTED`** (contrat v0.4) : durée au bilan et au classement, mode assisté à la place de
@@ -152,7 +152,9 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
 - **Bout en bout** (`e2e/`, Playwright) : inscription et reprise de session, tirs rapides, pénalités, pause,
   entraînement, abandon, back-office. Première fois : `npx playwright install chromium` dans `e2e/`.
 - **CI** (`.github/workflows/ci.yml`) : à chaque pull request et sur `main`, formatage, types, tests API,
-  build du client et tests de bout en bout, chacun avec son PostgreSQL 16.
+  build du client, tests de bout en bout, et tests de contrat (Schemathesis contre le back réel,
+  hub simulé par Prism). Chaque job a son PostgreSQL 16. Le job de contrat n'est pas encore exigé
+  pour fusionner : on l'ajoute au ruleset une fois qu'il est vert sur GitHub.
 
 ## Structure
 

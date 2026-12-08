@@ -87,6 +87,26 @@ export const gameApi = {
   resume: (id: string) => post<SessionDetail>(`/sessions/${id}/resume`),
 };
 
+/** Le formulaire repart d'une question lue (id, themeSlug) : le contrat refuse ces champs. */
+function toQuestionInput(body: AdminQuestionInput): AdminQuestionInput {
+  return {
+    themeId: body.themeId,
+    statement: body.statement,
+    explanation: body.explanation,
+    mdnUrl: body.mdnUrl ?? null,
+    difficulty: body.difficulty,
+    kind: body.kind,
+    timeLimitMs: body.timeLimitMs,
+    basePoints: body.basePoints,
+    ...(body.isActive === undefined ? {} : { isActive: body.isActive }),
+    answers: body.answers.map((answer) =>
+      answer.id
+        ? { id: answer.id, text: answer.text, isCorrect: answer.isCorrect }
+        : { text: answer.text, isCorrect: answer.isCorrect },
+    ),
+  };
+}
+
 export const adminApi = {
   list: (filter: { themeId?: string; kind?: QuestionKind; includeInactive?: boolean } = {}) => {
     const params = new URLSearchParams();
@@ -95,8 +115,8 @@ export const adminApi = {
     params.set('includeInactive', String(filter.includeInactive ?? true));
     return fetchAll<AdminQuestion>('/admin/questions', params);
   },
-  create: (body: AdminQuestionInput) => post<AdminQuestion>('/admin/questions', body),
-  update: (id: string, body: AdminQuestionInput) => put<AdminQuestion>(`/admin/questions/${id}`, body),
+  create: (body: AdminQuestionInput) => post<AdminQuestion>('/admin/questions', toQuestionInput(body)),
+  update: (id: string, body: AdminQuestionInput) => put<AdminQuestion>(`/admin/questions/${id}`, toQuestionInput(body)),
   deactivate: (id: string) => del(`/admin/questions/${id}`),
   stats: () => fetchAll<QuestionStat>('/stats/questions'),
 };

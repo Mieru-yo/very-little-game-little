@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { limitQuery, offsetQuery, paginate } from '../lib/page.js';
 import { parse } from '../lib/validate.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import * as admin from '../services/admin.js';
@@ -7,14 +8,14 @@ import { questionStats } from '../services/leaderboard.js';
 
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
-const answerSchema = z.object({
+const answerSchema = z.strictObject({
   id: z.string().min(1).max(64).optional(),
   text: z.string().trim().min(1, 'Texte de réponse requis').max(300),
   isCorrect: z.boolean(),
 });
 
 const questionSchema = z
-  .object({
+  .strictObject({
     themeId: z.string().min(1),
     statement: z.string().trim().min(5).max(500),
     explanation: z.string().trim().min(5).max(1000),
@@ -35,13 +36,15 @@ const questionSchema = z
     }
   });
 
-const listQuery = z.object({
+const listQuery = z.strictObject({
   themeId: z.string().optional(),
   kind: z.enum(['STANDARD', 'BOSS']).optional(),
   includeInactive: z
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  limit: limitQuery,
+  offset: offsetQuery,
 });
 
 const adminOnly = [
@@ -58,7 +61,8 @@ export const adminRouter = Router();
 adminRouter.use(adminOnly);
 
 adminRouter.get('/questions', async (req, res) => {
-  res.json(await admin.listQuestions(parse(listQuery, req.query)));
+  const { limit, offset, ...filter } = parse(listQuery, req.query);
+  res.json(paginate(await admin.listQuestions(filter), limit, offset));
 });
 
 adminRouter.get('/questions/:id', async (req, res) => {
@@ -83,6 +87,9 @@ adminRouter.delete('/questions/:id', async (req, res) => {
 export const statsRouter = Router();
 statsRouter.use(adminOnly);
 
-statsRouter.get('/questions', async (_req, res) => {
-  res.json(await questionStats());
+const pageQuery = z.strictObject({ limit: limitQuery, offset: offsetQuery });
+
+statsRouter.get('/questions', async (req, res) => {
+  const { limit, offset } = parse(pageQuery, req.query);
+  res.json(paginate(await questionStats(), limit, offset));
 });
