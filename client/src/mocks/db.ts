@@ -233,10 +233,12 @@ export interface PageQuery {
 /** Lit `limit` (1 à 100, défaut 20) et `offset` (≥ 0, défaut 0) ; hors bornes : 422 comme le contrat. */
 export function pageQuery(url: URL): PageQuery {
   const limit = Number(url.searchParams.get('limit') ?? 20);
-  const offset = Number(url.searchParams.get('offset') ?? 0);
+  // Comme le serveur : `offset` en chiffres seulement (`offset=` ou `1e3` sont refusés).
+  const rawOffset = url.searchParams.get('offset') ?? '0';
+  const offset = /^\d+$/.test(rawOffset) ? Number(rawOffset) : NaN;
   const details: { path: string; message: string }[] = [];
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) details.push({ path: 'limit', message: 'Entre 1 et 100' });
-  if (!Number.isInteger(offset) || offset < 0) details.push({ path: 'offset', message: 'Entier positif ou nul' });
+  if (!Number.isSafeInteger(offset)) details.push({ path: 'offset', message: 'Entier positif ou nul' });
   if (details.length) throw new MockApiError(422, 'VALIDATION', 'Requête invalide', details);
   return { limit, offset };
 }

@@ -125,7 +125,14 @@ npm run dev:mock              # client seul sur http://localhost:43123, API simu
   utilise ces types pour les données d’API (`shared` ne sert plus qu’aux règles de jeu).
 - **Listes et validation** : le serveur pagine (`{ items, limit, offset, total }`) et répond 422, comme le contrat.
   `client/src/api/endpoints.ts` accepte encore l’ancien format (tableaux simples) via `asPage`, le temps de retirer
-  cette compatibilité.
+  cette compatibilité. Les maquettes refusent aussi en 422 une query non déclarée et un corps envoyé à une route
+  qui n'en déclare pas (contrat, #38).
+- **Sécurité du document** : le build porte la seule CSP, en balise meta (`script-src 'self'`, aucun script ni
+  style en ligne, `connect-src` limité à `VITE_API_URL` tel qu'il était au build, `'self'` seul si l'URL est
+  relative). `vite preview` ajoute `Referrer-Policy: no-referrer` et `X-Content-Type-Options: nosniff`.
+  `index.html` pose `referrer` à `no-referrer` pour que le `fsq_token` de l'URL de lancement ne parte dans aucun
+  `Referer`. Pas de CSP en `npm run dev` : Vite y injecte des scripts en ligne. Les tests e2e tournent sur le
+  bundle servi par `vite preview`, donc sous cette CSP.
 - **Relais du hub** : `POST /hub/link`, `GET /hub/me` et le champ `hub` du bilan viennent du contrat (v0.3), comme
   tous les autres types du front.
 - **Flag `VITE_FLAG_DURATION_ASSISTED`** (contrat v0.4) : durée au bilan et au classement, mode assisté à la place de
