@@ -14,11 +14,15 @@ import type {
   QuestionStat,
   RegisterRequest,
   SessionDetail,
+  SessionHistoryItem,
+  SessionHistoryPage,
+  SessionSummary,
   ShotResponse,
   Theme,
   ThemePage,
+  HubLink,
+  HubLinkRequest,
 } from './types';
-import type { HubLink, HubLinkRequest, SessionSummaryWithHub } from './hub-relay';
 import { api, del, post, put } from './client';
 
 /** Taille de page maximale autorisée par le contrat. */
@@ -54,7 +58,6 @@ async function fetchAll<T>(path: string, params?: URLSearchParams): Promise<T[]>
 /**
  * Relais du hub Full-Stack Quest par NOTRE back : le front ne parle jamais au hub
  * directement et n'a jamais la clé X-Game-Key (contracts/integration-v1.yaml).
- * Routes proposées, pas encore dans contracts/openapi.yaml : voir ./hub-relay.ts.
  */
 export const hubApi = {
   link: (body: HubLinkRequest) => post<HubLink>('/hub/link', body),
@@ -72,8 +75,11 @@ export const gameApi = {
   leaderboard: async (limit = 20): Promise<LeaderboardEntry[]> =>
     asPage(await api<LeaderboardPage | LeaderboardEntry[]>(withPage('/leaderboard', limit, 0))).items,
   createSession: (mode: GameMode) => post<CreateSessionResponse>('/sessions', { mode }),
+  /** Historique du joueur, du plus récent au plus ancien (contrat v0.4). */
+  history: async (limit = 20, offset = 0): Promise<SessionHistoryPage> =>
+    asPage(await api<SessionHistoryPage | SessionHistoryItem[]>(withPage('/sessions', limit, offset))),
   getSession: (id: string) => api<SessionDetail>(`/sessions/${id}`),
-  summary: (id: string) => api<SessionSummaryWithHub>(`/sessions/${id}/summary`),
+  summary: (id: string) => api<SessionSummary>(`/sessions/${id}/summary`),
   shoot: (id: string, answerId: string) => post<ShotResponse>(`/sessions/${id}/shots`, { answerId }),
   timeout: (id: string) => post<ShotResponse>(`/sessions/${id}/timeout`),
   end: (id: string) => post<EndSessionResponse>(`/sessions/${id}/end`),

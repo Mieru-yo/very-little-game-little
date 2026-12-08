@@ -26,6 +26,8 @@ interface Props {
   onShoot: (answerId: string | null) => void;
   onLockChange: (locked: boolean) => void;
   aimShot: AimShot | null;
+  /** Faux en mode `ASSISTED` : sans chrono, les ennemis n'avancent pas et ne menacent pas. */
+  timed: boolean;
 }
 
 /** Position latérale des cibles, réparties en éventail. */
@@ -54,6 +56,7 @@ export const World = memo(function World({
   onShoot,
   onLockChange,
   aimShot,
+  timed,
 }: Props) {
   const [dpr, setDpr] = useState(() => Math.min(window.devicePixelRatio, DPR_MAX));
   const isBoss = shown?.zone === BOSS_ZONE;
@@ -62,7 +65,7 @@ export const World = memo(function World({
   // L'avancée des ennemis reflète le temps restant ; elle n'inflige aucun dégât.
   // Pendant l'explication, les cibles restent figées là où elles étaient à la clôture.
   const getProgress = () => {
-    if (!shown) return 0;
+    if (!shown || !timed) return 0;
     const start = Date.parse(shown.startedAt);
     const end = Date.parse(shown.deadlineAt);
     const t = reveal ? reveal.closedAt : (frozenAt ?? serverNow());

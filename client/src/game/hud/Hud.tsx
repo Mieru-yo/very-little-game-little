@@ -40,6 +40,10 @@ export function Hud({
   const shown = reveal?.question ?? game.question;
   const isBoss = shown?.zone === BOSS_ZONE;
   const training = session.mode === 'TRAINING';
+  const assisted = session.mode === 'ASSISTED';
+  /** Entraînement et mode assisté ne retirent aucun PV. */
+  const noPenalty = training || assisted;
+  const { timed } = game;
   const zoneName = isBoss ? 'Boss final' : (theme?.name ?? '');
 
   const start = shown ? Date.parse(shown.startedAt) : 0;
@@ -55,7 +59,10 @@ export function Hud({
     <div className="hud" aria-live="polite">
       <div className="hud-top">
         <div className="hud-box">
-          <div className="hud-label">PV {training && <span className="badge">Entraînement</span>}</div>
+          <div className="hud-label">
+            PV {training && <span className="badge">Entraînement</span>}
+            {assisted && <span className="badge">Assisté</span>}
+          </div>
           <div
             className="bar bar--hp"
             role="meter"
@@ -106,7 +113,7 @@ export function Hud({
         </div>
       </div>
 
-      {phase === 'active' && ratio < 0.25 && <div className="danger-vignette" aria-hidden />}
+      {timed && phase === 'active' && ratio < 0.25 && <div className="danger-vignette" aria-hidden />}
 
       {locked && <div className="crosshair" aria-hidden />}
 
@@ -147,8 +154,8 @@ export function Hud({
         <div className={`reveal reveal--${reveal.outcome === 'ELIMINATED_WRONG' ? 'win' : 'fail'}`}>
           <h3>
             {reveal.outcome === 'ELIMINATED_WRONG' && `Bien joué ! +${reveal.reveal.pointsAwarded} pts`}
-            {reveal.outcome === 'HIT_CORRECT' && `Tu as abattu la bonne réponse${training ? '' : ' (−25 PV)'}`}
-            {reveal.outcome === 'TIMEOUT' && `Temps écoulé${training ? '' : ' (−20 PV)'}`}
+            {reveal.outcome === 'HIT_CORRECT' && `Tu as abattu la bonne réponse${noPenalty ? '' : ' (−25 PV)'}`}
+            {reveal.outcome === 'TIMEOUT' && `Temps écoulé${noPenalty ? '' : ' (−20 PV)'}`}
           </h3>
           <p className="reveal__answer">
             Bonne réponse :{' '}
@@ -183,12 +190,15 @@ export function Hud({
 
       {shown && !reveal && (
         <div className="question-panel">
-          <div className={`timer ${ratio < 0.25 && phase === 'active' ? 'timer--low' : ''}`}>
-            <div style={{ width: `${ratio * 100}%` }} />
-          </div>
+          {timed && (
+            <div className={`timer ${ratio < 0.25 && phase === 'active' ? 'timer--low' : ''}`}>
+              <div style={{ width: `${ratio * 100}%` }} />
+            </div>
+          )}
           <p className="question-panel__statement">{shown.statement}</p>
           <p className="question-panel__hint">
-            Abats les <strong>mauvaises</strong> réponses, épargne la bonne · {(remainingMs / 1000).toFixed(1)} s
+            Abats les <strong>mauvaises</strong> réponses, épargne la bonne ·{' '}
+            {timed ? `${(remainingMs / 1000).toFixed(1)} s` : 'pas de chrono, prends ton temps'}
           </p>
         </div>
       )}

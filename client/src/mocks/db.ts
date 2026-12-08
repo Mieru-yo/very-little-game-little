@@ -1,7 +1,8 @@
 /**
  * Faux serveur en mémoire pour Mock Service Worker. Il reproduit l'arbitrage de la vraie
  * API (tirage, chrono, tirs, bonus, pause) avec les mêmes règles (`@fps/shared`), pour que
- * le front se comporte comme en production sans backend.
+ * le front se comporte comme en production sans backend. Contrat suivi : `contracts/openapi.yaml` v0.4
+ * (durée mesurée par le serveur, mode `ASSISTED`, historique des parties).
  */
 import {
   BONUS_DROP_CHANCE,
@@ -27,18 +28,20 @@ import type {
   AdminQuestionInput,
   CreateSessionResponse,
   GameMode,
+  HubLink,
   HubPlayer,
+  HubScore,
   LeaderboardEntry,
   PublicQuestion,
   PublicUser,
   QuestionStat,
   SessionDetail,
+  SessionHistoryItem,
   SessionState,
   SessionSummary,
   ShotResponse,
   Theme,
 } from '../api/types';
-import type { HubLink, HubScore, SessionSummaryWithHub } from '../api/hub-relay';
 import fixtures from './fixtures.json';
 import { activeScenario } from './scenarios';
 
@@ -108,14 +111,24 @@ interface MockSession {
   hub: HubScore | null;
 }
 
+/** Mode `ASSISTED` : pas de chrono, aucune perte de PV, une mauvaise réponse retirée d'office (contrat v0.4). */
+const isAssisted = (s: MockSession) => s.mode === 'ASSISTED';
+
+/** Seule partie qui compte au classement et part au hub : `NORMAL`, terminée `WON` ou `LOST`. */
+const isRanked = (s: MockSession) => s.mode === 'NORMAL' && (s.status === 'WON' || s.status === 'LOST');
+
+/** Durée mesurée par le serveur : `endedAt` − `startedAt`, pauses comprises ; `null` en cours. */
+const durationMs = (s: MockSession): number | null => (s.endedAt === null ? null : s.endedAt - s.startedAt);
+
 const sessions = new Map<string, MockSession>();
 
 /** Parties déjà terminées par d'autres joueurs, pour un classement vivant. */
 const fakeLeaderboard: LeaderboardEntry[] = [
-  { rank: 0, pseudo: 'trinity', score: 21480, endedAt: '2026-10-28T18:12:00.000Z' },
-  { rank: 0, pseudo: 'neo', score: 17320, endedAt: '2026-10-28T20:40:00.000Z' },
-  { rank: 0, pseudo: 'morpheus', score: 12950, endedAt: '2026-10-29T09:05:00.000Z' },
-  { rank: 0, pseudo: 'oracle', score: 8410, endedAt: '2026-10-29T14:27:00.000Z' },
+  { rank: 0, pseudo: 'trinity', score: 21480, durationMs: 742_000, endedAt: '2026-10-28T18:12:00.000Z' },
+  { rank: 0, pseudo: 'neo', score: 17320, durationMs: 655_000, endedAt: '2026-10-28T20:40:00.000Z' },
+  // Même score que neo, plus lent : passe derrière (départage par la durée).
+  { rank: 0, pseudo: 'morpheus', score: 17320, durationMs: 801_000, endedAt: '2026-10-28T19:05:00.000Z' },
+  { rank: 0, pseudo: 'oracle', score: 8410, durationMs: 512_000, endedAt: '2026-10-29T14:27:00.000Z' },
 ];
 
 let counter = 0;
@@ -236,19 +249,22 @@ export function paginate<T>(all: T[], { limit, offset }: PageQuery) {
 
 export const listThemes = (): Theme[] => [...themes].sort((a, b) => a.order - b.order);
 
+/** Ordre du contrat : score décroissant, puis durée croissante, puis fin de partie la plus ancienne. */
+const byRank = (a: LeaderboardEntry, b: LeaderboardEntry) =>
+  b.score - a.score || a.durationMs - b.durationMs || a.endedAt.localeCompare(b.endedAt);
+
 export function leaderboard(): LeaderboardEntry[] {
   const best = new Map<string, LeaderboardEntry>();
   for (const e of fakeLeaderboard) best.set(e.pseudo, e);
   for (const s of sessions.values()) {
-    if (s.mode !== 'NORMAL' || (s.status !== 'WON' && s.status !== 'LOST') || s.endedAt === null) continue;
+    if (!isRanked(s) || s.endedAt === null) continue;
     const pseudo = users.find((u) => u.id === s.userId)?.pseudo ?? '?';
-    const entry = { rank: 0, pseudo, score: s.score, endedAt: iso(s.endedAt) };
+    const entry = { rank: 0, pseudo, score: s.score, durationMs: durationMs(s)!, endedAt: iso(s.endedAt) };
+    // La meilleure partie d'un joueur se choisit dans le même ordre que le classement.
     const previous = best.get(pseudo);
-    if (!previous || previous.score < entry.score) best.set(pseudo, entry);
+    if (!previous || byRank(entry, previous) < 0) best.set(pseudo, entry);
   }
-  return [...best.values()]
-    .sort((a, b) => b.score - a.score || a.endedAt.localeCompare(b.endedAt))
-    .map((e, i) => ({ ...e, rank: i + 1 }));
+  return [...best.values()].sort(byRank).map((e, i) => ({ ...e, rank: i + 1 }));
 }
 
 // --- Partie -------------------------------------------------------------
@@ -295,10 +311,15 @@ function publicQuestion(sq: MockSessionQuestion, total: number): PublicQuestion 
   };
 }
 
-function activate(sq: MockSessionQuestion, startAt: number): void {
+function activate(s: MockSession, sq: MockSessionQuestion, startAt: number): void {
   sq.status = 'ACTIVE';
   sq.startedAt = startAt;
   sq.deadlineAt = startAt + sq.question.timeLimitMs;
+  if (isAssisted(s)) {
+    // Une mauvaise réponse est déjà retirée à l'ouverture, s'il en reste au moins deux.
+    const wrong = displayed(sq).filter((a) => !a.isCorrect && !sq.eliminated.includes(a.id));
+    if (wrong.length >= 2) sq.eliminated.push(wrong[Math.floor(Math.random() * wrong.length)]!.id);
+  }
 }
 
 function owned(userId: string, sessionId: string): MockSession {
@@ -392,7 +413,7 @@ export const game = {
         points: 0,
       })),
     };
-    activate(session.questions[0]!, now + FIRST_QUESTION_DELAY_MS);
+    activate(session, session.questions[0]!, now + FIRST_QUESTION_DELAY_MS);
     sessions.set(session.id, session);
     return {
       session: sessionState(session),
@@ -408,7 +429,7 @@ export const game = {
     return detail(s, now);
   },
 
-  summary(userId: string, sessionId: string): SessionSummaryWithHub {
+  summary(userId: string, sessionId: string): SessionSummary {
     const s = owned(userId, sessionId);
     let streak = 0;
     let bestCombo = 0;
@@ -423,8 +444,27 @@ export const game = {
       bestCombo,
       startedAt: iso(s.startedAt),
       endedAt: s.endedAt === null ? null : iso(s.endedAt),
-      hub: s.hub ?? { status: 'NOT_RANKED', result: null },
+      durationMs: durationMs(s),
+      // null en cours ; un abandon n'envoie rien (NOT_RANKED).
+      hub: s.status === 'IN_PROGRESS' ? null : (s.hub ?? { status: 'NOT_RANKED', result: null }),
     };
+  },
+
+  /** GET /sessions : parties du joueur, de la plus récente à la plus ancienne. */
+  history(userId: string): SessionHistoryItem[] {
+    return [...sessions.values()]
+      .filter((s) => s.userId === userId)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .map((s) => ({
+        id: s.id,
+        mode: s.mode,
+        status: s.status,
+        score: s.score,
+        ranked: isRanked(s),
+        startedAt: iso(s.startedAt),
+        endedAt: s.endedAt === null ? null : iso(s.endedAt),
+        durationMs: durationMs(s),
+      }));
   },
 
   shoot(userId: string, sessionId: string, answerId: string): ShotResponse {
@@ -435,7 +475,9 @@ export const game = {
     notPaused(s);
     const sq = s.questions[s.currentIndex]!;
     if (now < sq.startedAt!) throw new MockApiError(409, 'CONFLICT', 'La question n’a pas encore commencé');
-    if (now >= sq.deadlineAt!) return closeQuestion(s, sq, 'TIMEOUT', false, TIMEOUT_PENALTY, now, null);
+    // En mode assisté, l'échéance est ignorée : le tir est arbitré normalement.
+    if (!isAssisted(s) && now >= sq.deadlineAt!)
+      return closeQuestion(s, sq, 'TIMEOUT', false, TIMEOUT_PENALTY, now, null);
 
     const answers = displayed(sq);
     const answer = answers.find((a) => a.id === answerId);
@@ -449,9 +491,10 @@ export const game = {
     if (Math.random() < BONUS_DROP_CHANCE) {
       const options: ('REMOVE_WRONG' | 'SLOW_TIME' | 'HEAL')[] = [];
       if (remaining().length >= 2) options.push('REMOVE_WRONG');
-      if (remaining().length >= 1) options.push('SLOW_TIME');
+      // Assisté : seul REMOVE_WRONG peut tomber (pas de chrono à ralentir, pas de PV à soigner).
+      if (remaining().length >= 1 && !isAssisted(s)) options.push('SLOW_TIME');
       if (s.mode === 'NORMAL' && s.hp < STARTING_HP) options.push('HEAL');
-      const type = options[Math.floor(Math.random() * options.length)];
+      const type = options.length ? options[Math.floor(Math.random() * options.length)] : undefined;
       if (type === 'REMOVE_WRONG') {
         const target = remaining()[Math.floor(Math.random() * remaining().length)]!;
         sq.eliminated.push(target.id);
@@ -486,6 +529,7 @@ export const game = {
     inProgress(s);
     settlePause(s, now);
     notPaused(s);
+    if (isAssisted(s)) throw new MockApiError(409, 'CONFLICT', 'Pas de chrono en mode assisté');
     const sq = s.questions[s.currentIndex]!;
     if (now < sq.deadlineAt!) throw new MockApiError(409, 'CONFLICT', 'Le chrono n’est pas écoulé');
     return closeQuestion(s, sq, 'TIMEOUT', false, TIMEOUT_PENALTY, now, null);
@@ -533,7 +577,12 @@ function closeQuestion(
 ): ShotResponse {
   const elapsedMs = now - sq.startedAt!;
   const timeLimitMs = sq.deadlineAt! - sq.startedAt!;
-  const points = cleared ? questionPoints(sq.question.basePoints, s.combo, elapsedMs, timeLimitMs) : 0;
+  // Assisté : bonus de vitesse fixé à × 1.
+  const points = !cleared
+    ? 0
+    : isAssisted(s)
+      ? Math.round(sq.question.basePoints * comboMultiplier(s.combo))
+      : questionPoints(sq.question.basePoints, s.combo, elapsedMs, timeLimitMs);
   sq.status = cleared ? 'CLEARED' : 'FAILED';
   sq.resolvedAt = now;
   sq.points = points;
@@ -554,7 +603,7 @@ function closeQuestion(
   } else {
     s.currentIndex++;
     const next = s.questions[s.currentIndex]!;
-    activate(next, now + INTER_QUESTION_DELAY_MS);
+    activate(s, next, now + INTER_QUESTION_DELAY_MS);
     nextQuestion = publicQuestion(next, s.questions.length);
   }
 
@@ -627,6 +676,9 @@ export function makeLaunchToken(opts: { pseudo: string; level: number; expired?:
 interface StoredHubLink {
   player: HubPlayer;
   sandbox: boolean;
+  /** Horodatages en ms : le lien vaut jusqu'à l'expiration du jeton (2 h au plus). */
+  linkedAt: number;
+  expiresAt: number;
 }
 
 function readHubLinks(): Record<string, StoredHubLink> {
@@ -650,7 +702,7 @@ export const hub = {
   link(userId: string, fsqToken: string): HubLink {
     console.info('[MSW] notre back → hub : GET /api/v1/me (Authorization: Bearer <fsq_token>)');
     if (activeScenario() === 'hub-down') {
-      throw new MockApiError(502, 'INTERNAL', 'Hub Full-Stack Quest indisponible');
+      throw new MockApiError(502, 'HUB_UNAVAILABLE', 'Hub Full-Stack Quest injoignable');
     }
     let claims: HubTokenClaims;
     try {
@@ -664,27 +716,38 @@ export const hub = {
       claims.game === GAME_ID &&
       typeof claims.exp === 'number' &&
       claims.exp * 1000 > Date.now();
-    if (!valid) throw new MockApiError(422, 'VALIDATION', 'Le jeton du hub est invalide ou a expiré');
+    if (!valid) {
+      throw new MockApiError(422, 'VALIDATION', 'Le jeton du hub est invalide ou a expiré', [
+        { path: 'fsqToken', message: 'Jeton refusé par le hub' },
+      ]);
+    }
     const player: HubPlayer = { playerId: claims.sub, pseudo: claims.pseudo, level: claims.level };
-    writeHubLinks({ ...readHubLinks(), [userId]: { player, sandbox: claims.sandbox === true } });
+    const link = { player, sandbox: claims.sandbox === true, linkedAt: Date.now(), expiresAt: claims.exp * 1000 };
+    writeHubLinks({ ...readHubLinks(), [userId]: link });
     return { player };
   },
   /** GET /hub/me */
   me(userId: string): HubLink {
     const link = readHubLinks()[userId];
-    if (!link) throw new MockApiError(404, 'NOT_FOUND', 'Aucun joueur du hub associé');
+    if (!link || !(link.expiresAt > Date.now()))
+      throw new MockApiError(404, 'NOT_FOUND', 'Aucun joueur du hub associé');
     return { player: link.player };
   },
   /** Fin de partie : notre back envoie le score au hub (POST /api/v1/scores, avec X-Game-Key). */
   sendScore(s: MockSession): HubScore {
-    if (s.mode === 'TRAINING') return { status: 'NOT_RANKED', result: null };
+    if (!isRanked(s)) return { status: 'NOT_RANKED', result: null };
     const link = readHubLinks()[s.userId];
-    if (!link) return { status: 'NOT_LINKED', result: null };
+    // Aucun joueur associé au début de la partie (lien absent, créé après, ou déjà expiré).
+    if (!link || !(link.linkedAt <= s.startedAt) || !(link.expiresAt > s.startedAt)) {
+      return { status: 'NOT_LINKED', result: null };
+    }
+    // Lien expiré pendant la partie : le hub répondrait 401, on ne l'appelle pas.
+    if (link.expiresAt <= Date.now()) return { status: 'FAILED', result: null };
     const request: HubScoreRequest = {
       gameId: GAME_ID,
       level: 1,
       score: Math.min(s.score, SCORE_MAX),
-      durationMs: (s.endedAt ?? Date.now()) - s.startedAt,
+      durationMs: durationMs(s) ?? 0,
     };
     console.info('[MSW] notre back → hub : POST /api/v1/scores (X-Game-Key côté serveur)', request);
     if (activeScenario() === 'hub-down') return { status: 'FAILED', result: null };

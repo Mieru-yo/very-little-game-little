@@ -89,6 +89,8 @@ export function useGame(initial: CreateSessionResponse, onEnded: (session: Sessi
   onEndedRef.current = onEnded;
 
   const paused = session.paused;
+  /** Mode `ASSISTED` : pas de chrono, le serveur ne clôt jamais une question à l'échéance. */
+  const timed = session.mode !== 'ASSISTED';
   /** Début de la pause (heure serveur, ms) ; l'horloge de jeu affichée est gelée à cet instant. */
   const pausedAt = session.pauseEndsAt ? Date.parse(session.pauseEndsAt) - MAX_PAUSE_MS : null;
   const clockNow = paused && pausedAt !== null ? Math.min(now, pausedAt) : now;
@@ -287,10 +289,16 @@ export function useGame(initial: CreateSessionResponse, onEnded: (session: Sessi
   }, [serverNow, upcoming, paused]);
 
   useEffect(() => {
-    if (!paused && phase === 'active' && question && now >= Date.parse(question.deadlineAt) + TIMEOUT_GRACE_MS) {
+    if (
+      timed &&
+      !paused &&
+      phase === 'active' &&
+      question &&
+      now >= Date.parse(question.deadlineAt) + TIMEOUT_GRACE_MS
+    ) {
       void reportTimeout();
     }
-  }, [paused, phase, question, now, reportTimeout]);
+  }, [timed, paused, phase, question, now, reportTimeout]);
 
   // Pause expirée côté serveur : on se resynchronise (le serveur relance le chrono).
   useEffect(() => {
@@ -318,6 +326,7 @@ export function useGame(initial: CreateSessionResponse, onEnded: (session: Sessi
     clockNow,
     paused,
     pausedAt,
+    timed,
     serverNow,
     lastShot,
     lastClose,

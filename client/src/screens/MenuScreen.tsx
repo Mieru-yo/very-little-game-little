@@ -7,6 +7,7 @@ import {
 } from '@fps/shared';
 import type { GameMode, Theme } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
+import { flags } from '../flags';
 import { HubBadge } from '../hub/HubBadge';
 
 interface Props {
@@ -15,10 +16,13 @@ interface Props {
   error: string | null;
   onStart: (mode: GameMode) => void;
   onLeaderboard: () => void;
+  onHistory: () => void;
   onAdmin: () => void;
 }
 
-export function MenuScreen({ themes, starting, error, onStart, onLeaderboard, onAdmin }: Props) {
+export function MenuScreen({ themes, starting, error, onStart, onLeaderboard, onHistory, onAdmin }: Props) {
+  // Flag éteint : l'entraînement comme sur main. Allumé : le contrat v0.4 propose NORMAL ou ASSISTED.
+  const assisted = flags.durationAssisted;
   const { user, logout } = useAuth();
   return (
     <main className="panel">
@@ -42,12 +46,23 @@ export function MenuScreen({ themes, starting, error, onStart, onLeaderboard, on
         >
           Jouer
         </button>
-        <button type="button" className="btn btn--big" disabled={starting} onClick={() => onStart('TRAINING')}>
-          Entraînement
-        </button>
+        {assisted ? (
+          <button type="button" className="btn btn--big" disabled={starting} onClick={() => onStart('ASSISTED')}>
+            Mode assisté
+          </button>
+        ) : (
+          <button type="button" className="btn btn--big" disabled={starting} onClick={() => onStart('TRAINING')}>
+            Entraînement
+          </button>
+        )}
         <button type="button" className="btn" onClick={onLeaderboard}>
           Classement
         </button>
+        {assisted && (
+          <button type="button" className="btn" onClick={onHistory}>
+            Mes parties
+          </button>
+        )}
         {user?.role === 'ADMIN' && (
           <button type="button" className="btn" onClick={onAdmin}>
             Back-office
@@ -71,7 +86,17 @@ export function MenuScreen({ themes, starting, error, onStart, onLeaderboard, on
             </li>
             <li>Les réussites enchaînées montent le combo, jusqu’à ×4. Plus tu es rapide, plus tu marques.</li>
             <li>Des bonus tombent parfois : ralenti, réponse retirée, soin.</li>
-            <li>L’entraînement ne coûte aucun PV et ne compte pas au classement.</li>
+            {assisted ? (
+              <>
+                <li>À score égal, la partie la plus rapide passe devant au classement.</li>
+                <li>
+                  Mode assisté, pour débuter : pas de chrono, aucun PV perdu, une mauvaise réponse déjà retirée à chaque
+                  question. Hors classement.
+                </li>
+              </>
+            ) : (
+              <li>L’entraînement ne coûte aucun PV et ne compte pas au classement.</li>
+            )}
           </ul>
         </div>
         <div>
