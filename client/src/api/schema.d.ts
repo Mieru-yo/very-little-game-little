@@ -1183,6 +1183,7 @@ export interface operations {
         };
       };
       403: components['responses']['UntrustedOrigin'];
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1205,6 +1206,7 @@ export interface operations {
         content?: never;
       };
       403: components['responses']['UntrustedOrigin'];
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
@@ -1726,6 +1728,7 @@ export interface operations {
           'application/json': components['schemas']['ApiError'];
         };
       };
+      422: components['responses']['Validation'];
       500: components['responses']['Internal'];
     };
   };
