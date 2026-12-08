@@ -18,6 +18,7 @@ info:
     - Les identifiants sont des chaînes opaques (cuid), 1 à 64 caractères.
     - JSON partout, UTF-8. Corps limité à 32 Ko (au-delà : 413).
     - Les corps de requête ont `additionalProperties: false` : une propriété inconnue est refusée (422), pas ignorée.
+      Une route sans corps déclaré refuse aussi un corps non vide, et une query non déclarée.
     - Les réponses restent ouvertes : un champ ajouté plus tard ne casse pas le client.
     - Les listes sont des pages `{ items, limit, offset, total }`. `limit` va de 1 à 100 (défaut 20),
       `offset` part de 0 et ne dépasse pas 9007199254740991.
@@ -231,6 +232,8 @@ paths:
                 error: { code: UNAUTHENTICATED, message: Session expirée }
         '403':
           $ref: '#/components/responses/UntrustedOrigin'
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -256,6 +259,8 @@ paths:
                 type: string
         '403':
           $ref: '#/components/responses/UntrustedOrigin'
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
@@ -1041,6 +1046,8 @@ paths:
                 $ref: '#/components/schemas/ApiError'
               example:
                 error: { code: NOT_FOUND, message: Aucun joueur du hub associé }
+        '422':
+          $ref: '#/components/responses/Validation'
         '500':
           $ref: '#/components/responses/Internal'
 
