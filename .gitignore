@@ -6,6 +6,7 @@ dist/
 *.log
 .DS_Store
 coverage/
+.schemathesis/
 test-results/
 playwright-report/
 blob-report/
