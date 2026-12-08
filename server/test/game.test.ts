@@ -7,17 +7,23 @@ import {
   SLOW_TIME_BONUS_MS,
   TIMEOUT_PENALTY,
   type CreateSessionResponse,
+  type GameMode,
+  type LeaderboardEntry,
+  type Page,
   type PublicQuestion,
+  type QuestionStatDTO,
+  type SessionHistoryItem,
+  type SessionSummaryDTO,
   type ShotResponse,
 } from '@fps/shared';
 import { rng } from '../src/lib/clock.js';
-import { app, bearer, freezeTime, prisma, registerPlayer, splitAnswers } from './helpers.js';
+import { app, bearer, freezeTime, loginAdmin, prisma, registerPlayer, splitAnswers } from './helpers.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function start(token: string, mode: 'NORMAL' | 'TRAINING' = 'NORMAL') {
+async function start(token: string, mode: GameMode = 'NORMAL') {
   const res = await request(app).post('/sessions').set(bearer(token)).send({ mode }).expect(201);
   return res.body as CreateSessionResponse;
 }
@@ -31,12 +37,33 @@ async function shot(token: string, sessionId: string, answerId: string, status =
   return res.body as ShotResponse;
 }
 
-/** Élimine toutes les mauvaises réponses ; renvoie la dernière réponse du serveur. */
+/** Élimine toutes les mauvaises réponses encore en jeu ; renvoie la dernière réponse du serveur. */
 async function clear(token: string, sessionId: string, question: PublicQuestion) {
   const { wrong } = await splitAnswers(question);
   let last!: ShotResponse;
-  for (const id of wrong) last = await shot(token, sessionId, id);
+  for (const id of wrong.filter((w) => !question.eliminatedAnswerIds.includes(w))) {
+    last = await shot(token, sessionId, id);
+  }
   return last;
+}
+
+/** Perd une partie NORMAL en touchant 4 fois la bonne réponse, `offsetMs` après le début de chaque question. */
+async function loseGame(token: string, offsetMs: number, startAt = Date.now()) {
+  const time = freezeTime(startAt);
+  const created = await start(token);
+  let q: PublicQuestion | null = created.question;
+  let last!: ShotResponse;
+  while (q) {
+    time.at(q, offsetMs);
+    last = await shot(token, created.session.id, (await splitAnswers(q)).correct);
+    q = last.nextQuestion;
+  }
+  return { created, last };
+}
+
+async function summaryOf(token: string, sessionId: string) {
+  const res = await request(app).get(`/sessions/${sessionId}/summary`).set(bearer(token)).expect(200);
+  return res.body as SessionSummaryDTO;
 }
 
 describe('création de partie', () => {
@@ -334,5 +361,171 @@ describe('fin de partie', () => {
     const res = await request(app).get(`/sessions/${session.id}`).set(bearer(player.accessToken)).expect(200);
     expect(res.body.question.id).toBe(question.id);
     expect(JSON.stringify(res.body)).not.toMatch(/isCorrect/);
+  });
+});
+
+describe('mode assisté', () => {
+  it('arme chaque question avec une mauvaise réponse déjà éliminée', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    const { correct } = await splitAnswers(question);
+    expect(session.mode).toBe('ASSISTED');
+    expect(question.eliminatedAnswerIds).toHaveLength(1);
+    expect(question.eliminatedAnswerIds).not.toContain(correct);
+
+    time.at(question);
+    const r = await clear(player.accessToken, session.id, question);
+    expect(r.nextQuestion!.eliminatedAnswerIds).toHaveLength(1);
+  });
+
+  it('n’a pas de chrono : timeout refusé, tir tardif arbitré normalement, pas de bonus de vitesse', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+
+    time.at(question, question.timeLimitMs + 60_000);
+    const res = await request(app).post(`/sessions/${session.id}/timeout`).set(bearer(player.accessToken)).expect(409);
+    expect(res.body.error).toMatchObject({ code: 'CONFLICT', message: 'Pas de chrono en mode assisté' });
+
+    const last = await clear(player.accessToken, session.id, question);
+    expect(last).toMatchObject({ outcome: 'ELIMINATED_WRONG', questionClosed: true });
+    expect(last.reveal!.pointsAwarded).toBe(100); // 100 × 1 (combo) × 1 (sans chrono)
+  });
+
+  it('ne fait pas perdre de PV et ne lâche pas SLOW_TIME', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    time.at(question);
+    const { wrong } = await splitAnswers(question);
+    const target = wrong.find((w) => !question.eliminatedAnswerIds.includes(w))!;
+    // Drop accordé, mais il ne reste qu'une mauvaise réponse et SLOW_TIME est exclu : aucun bonus.
+    vi.spyOn(rng, 'next').mockReturnValueOnce(0.01).mockReturnValueOnce(0.6);
+    const r1 = await shot(player.accessToken, session.id, target);
+    expect(r1.bonus).toBeNull();
+
+    const { correct } = await splitAnswers(question);
+    const hit = await shot(player.accessToken, session.id, correct);
+    expect(hit).toMatchObject({ outcome: 'HIT_CORRECT', questionClosed: true });
+    expect(hit.session).toMatchObject({ hp: 100, combo: 0 });
+  });
+
+  it('garde la pause, qui compte dans la durée', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    time.at(question, 1000);
+    await request(app).post(`/sessions/${session.id}/pause`).set(bearer(player.accessToken)).expect(200);
+    time.advance(10_000);
+    const resumed = await request(app)
+      .post(`/sessions/${session.id}/resume`)
+      .set(bearer(player.accessToken))
+      .expect(200);
+    expect(Date.parse(resumed.body.question.startedAt) - Date.parse(question.startedAt)).toBe(10_000);
+
+    await request(app).post(`/sessions/${session.id}/end`).set(bearer(player.accessToken)).expect(200);
+    const summary = await summaryOf(player.accessToken, session.id);
+    expect(summary.durationMs).toBe(FIRST_QUESTION_DELAY_MS + 1000 + 10_000);
+  });
+
+  it('ne compte pas dans les statistiques du back-office', async () => {
+    const time = freezeTime();
+    const player = await registerPlayer();
+    const adminToken = await loginAdmin();
+    const { session, question } = await start(player.accessToken, 'ASSISTED');
+    const { questionId } = await prisma.sessionQuestion.findUniqueOrThrow({ where: { id: question.id } });
+    const statOf = async () => {
+      const res = await request(app).get('/stats/questions').set(bearer(adminToken)).expect(200);
+      return (res.body as QuestionStatDTO[]).find((q) => q.questionId === questionId)!;
+    };
+    const before = await statOf();
+
+    time.at(question, 15 * 60_000);
+    const res = await clear(player.accessToken, session.id, question);
+    expect(res.questionClosed).toBe(true);
+    expect(await statOf()).toEqual(before);
+  });
+});
+
+describe('compatibilité ancien et nouveau front', () => {
+  it('sert les deux comportements et journalise lequel est demandé', async () => {
+    freezeTime();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const player = await registerPlayer();
+    const legacy = await request(app).post('/sessions').set(bearer(player.accessToken)).send({}).expect(201);
+    expect(legacy.body.session.mode).toBe('NORMAL');
+    await start(player.accessToken, 'TRAINING');
+    await start(player.accessToken, 'ASSISTED');
+    await start(player.accessToken, 'NORMAL');
+
+    const lines = info.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([
+      expect.stringContaining('ancien : mode absent'),
+      expect.stringContaining('ancien : mode TRAINING'),
+      expect.stringContaining('nouveau : mode ASSISTED'),
+      expect.stringContaining('commun : mode NORMAL'),
+    ]);
+  });
+});
+
+describe('durée et classement', () => {
+  it('le bilan donne la durée mesurée par le serveur, null en cours', async () => {
+    freezeTime();
+    const player = await registerPlayer();
+    const ongoing = await start(player.accessToken);
+    expect((await summaryOf(player.accessToken, ongoing.session.id)).durationMs).toBeNull();
+
+    const { created } = await loseGame(player.accessToken, 1000);
+    const summary = await summaryOf(player.accessToken, created.session.id);
+    expect(summary.durationMs).toBe(new Date(summary.endedAt!).getTime() - new Date(summary.startedAt).getTime());
+    expect(summary.durationMs).toBeGreaterThan(0);
+  });
+
+  it('à score égal, le plus rapide passe devant, même s’il a fini plus tard', async () => {
+    const slow = await registerPlayer();
+    const fast = await registerPlayer();
+    const { last } = await loseGame(slow.accessToken, 10_000);
+    const slowEnd = new Date(last.serverNow).getTime();
+    await loseGame(fast.accessToken, 100, slowEnd + 60_000);
+
+    const board = await request(app).get('/leaderboard?limit=100').expect(200);
+    const entries = board.body as LeaderboardEntry[];
+    const rankOf = (pseudo: string) => entries.find((e) => e.pseudo === pseudo)!;
+    const a = rankOf(fast.user.pseudo);
+    const b = rankOf(slow.user.pseudo);
+    expect(a.score).toBe(b.score);
+    expect(a.durationMs).toBeLessThan(b.durationMs);
+    expect(a.rank).toBeLessThan(b.rank);
+  });
+});
+
+describe('historique', () => {
+  it('liste les parties du joueur, les plus récentes d’abord, paginées', async () => {
+    const player = await registerPlayer();
+    const other = await registerPlayer();
+    await start(other.accessToken);
+
+    const { created: normal } = await loseGame(player.accessToken, 100);
+    const assisted = await start(player.accessToken, 'ASSISTED');
+
+    const res = await request(app).get('/sessions').set(bearer(player.accessToken)).expect(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const page = res.body as Page<SessionHistoryItem>;
+    expect(page).toMatchObject({ limit: 20, offset: 0, total: 2 });
+    expect(page.items.map((s) => s.id)).toEqual([assisted.session.id, normal.session.id]);
+    expect(page.items[0]).toMatchObject({ mode: 'ASSISTED', status: 'IN_PROGRESS', ranked: false, durationMs: null });
+    expect(page.items[1]).toMatchObject({ mode: 'NORMAL', status: 'LOST', ranked: true });
+    expect(page.items[1]!.durationMs).toBeGreaterThan(0);
+
+    const second = await request(app).get('/sessions?limit=1&offset=1').set(bearer(player.accessToken)).expect(200);
+    expect(second.body).toMatchObject({ limit: 1, offset: 1, total: 2, items: [{ id: normal.session.id }] });
+  });
+
+  it('refuse un appel sans compte et une pagination hors bornes', async () => {
+    const player = await registerPlayer();
+    await request(app).get('/sessions').expect(401);
+    const res = await request(app).get('/sessions?limit=0').set(bearer(player.accessToken)).expect(400);
+    expect(res.body.error.code).toBe('VALIDATION');
   });
 });

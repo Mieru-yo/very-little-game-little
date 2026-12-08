@@ -21,6 +21,8 @@ export default defineConfig({
       FSQ_SCORE_MAX: '30000',
     },
     globalSetup: ['./test/global-setup.ts'],
+    // Une ligne par partie créée : utile en production, du bruit dans la sortie des tests.
+    onConsoleLog: (log) => !log.startsWith('[compat]'),
     fileParallelism: false,
     testTimeout: 20_000,
     hookTimeout: 60_000,

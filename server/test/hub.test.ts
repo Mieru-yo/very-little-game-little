@@ -139,6 +139,7 @@ describe('envoi du score en fin de partie', () => {
       gameId: 'pan-mauvaise-reponse',
       level: 1,
       score: last.session.score,
+      durationMs: summary.durationMs,
     });
     expect(JSON.stringify(summary)).not.toContain('test-game-key');
   });
@@ -207,6 +208,37 @@ describe('envoi du score en fin de partie', () => {
     const { last, summary } = await loseGame(player.accessToken);
     expect(last.session.status).toBe('LOST');
     expect(summary.hub).toEqual({ status: 'FAILED', result: null });
+  });
+
+  it("n'envoie pas une partie assistée, même gagnée", async () => {
+    const fetch = fakeHub();
+    const player = await registerPlayer();
+    await link(player.accessToken);
+    const time = freezeTime();
+    const created = (
+      await request(app).post('/sessions').set(bearer(player.accessToken)).send({ mode: 'ASSISTED' }).expect(201)
+    ).body as CreateSessionResponse;
+    let q: PublicQuestion | null = created.question;
+    let last!: ShotResponse;
+    while (q) {
+      time.at(q, 100);
+      const { correct } = await splitAnswers(q);
+      last = (
+        await request(app)
+          .post(`/sessions/${created.session.id}/shots`)
+          .set(bearer(player.accessToken))
+          .send({ answerId: correct })
+          .expect(200)
+      ).body as ShotResponse;
+      q = last.nextQuestion;
+    }
+    expect(last.session).toMatchObject({ status: 'WON', hp: 100 });
+    const summary = await request(app)
+      .get(`/sessions/${created.session.id}/summary`)
+      .set(bearer(player.accessToken))
+      .expect(200);
+    expect(summary.body.hub).toEqual({ status: 'NOT_RANKED', result: null });
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/scores'))).toBe(false);
   });
 
   it('ne classe ni une partie en cours ni un abandon', async () => {
